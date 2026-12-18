@@ -1,0 +1,27 @@
+name = "super-app-api"
+main = "cloudflare/api-worker/src/index.ts"
+compatibility_date = "2025-01-01"
+
+[vars]
+APP_ENV = "production"
+MAX_BUCKET_GB = "9"
+ACCESS_TOKEN_TTL_SECONDS = "900"
+REFRESH_TOKEN_TTL_SECONDS = "2592000"
+
+[observability]
+enabled = true
+
+[triggers]
+crons = ["0 * * * *"]
+
+[env.staging]
+name = "super-app-api-staging"
+[env.staging.vars]
+APP_ENV = "staging"
+MAX_BUCKET_GB = "9"
+
+[env.production]
+name = "super-app-api-production"
+[env.production.vars]
+APP_ENV = "production"
+MAX_BUCKET_GB = "9"
