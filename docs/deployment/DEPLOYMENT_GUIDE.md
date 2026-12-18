@@ -7,19 +7,29 @@
 
 ---
 
-## 2. Create Cloudflare R2 Buckets & API Keys
-For each Cloudflare R2 account (`1 .. N`):
-1. Log in to the Cloudflare Dashboard → **R2 Object Storage** → **Create bucket** (e.g., `superapp-r2-01`, `superapp-r2-02`, ...).
-2. Go to **Manage R2 API Tokens** → **Create API Token** with **Object Read & Write** permission for your bucket(s).
-3. Save:
-   - **Account ID** (`R2_1_ACCOUNT_ID`)
-   - **Bucket Name** (`R2_1_BUCKET_NAME`)
-   - **Access Key ID** (`R2_1_ACCESS_KEY_ID`)
-   - **Secret Access Key** (`R2_1_SECRET_ACCESS_KEY`)
+## 2. Zero-Manual Setup via Cloudflare Workers Web Page (Recommended)
+You can connect multiple R2 buckets from different Cloudflare accounts, set per-bucket quotas, and test automatic overflow directly on your deployed Worker webpage (`https://<your-worker>.workers.dev/` or `/admin`) without running manual CLI scripts:
+1. Deploy `cloudflare/api-worker` (via GitHub Actions, Cloudflare Workers Git integration, or `npx wrangler deploy`).
+2. In the **Cloudflare Dashboard → Workers & Pages → your worker → Settings**:
+   - Under **Variables and Secrets**, add `JWT_SECRET` and `ADMIN_SECRET` (random 32+ char strings).
+   - Under **Bindings → Add → R2 bucket**, bind your primary R2 bucket as `R2_PRIMARY` (or set `R2_1_ACCOUNT_ID`, `R2_1_BUCKET_NAME`, `R2_1_ACCESS_KEY_ID`, `R2_1_SECRET_ACCESS_KEY` in Variables and Secrets).
+3. Open `https://<your-worker>.workers.dev/` in your browser, enter `ADMIN_SECRET`, and:
+   - Add external R2 buckets from **any other Cloudflare accounts** (`Account ID`, `Bucket Name`, `Access Key ID`, `Secret Access Key`).
+   - Set **each bucket's quota** (in `GB` or `MB`) and **priority**.
+   - Credentials are encrypted at rest with **AES-256-GCM** inside `app/system/accounts/registry.enc.json` in your primary R2 bucket.
+   - Use **Test All Health** and **Upload Test Object Now** on the same webpage to verify automatic overflow when Bucket 1 fills up!
 
 ---
 
-## 3. Install, Build & Run Automated Tests Locally
+## 3. Create External Cloudflare R2 API Keys (for Additional Accounts)
+For each additional Cloudflare R2 account (`2 .. N`):
+1. Log in to the Cloudflare Dashboard → **R2 Object Storage** → **Create bucket** (e.g., `superapp-r2-02`, ...).
+2. Go to **Manage R2 API Tokens** → **Create API Token** with **Object Read & Write** permission.
+3. Paste `Account ID`, `Bucket Name`, `Access Key ID`, `Secret Access Key`, and desired quota directly into the Worker's `/admin` webpage.
+
+---
+
+## 4. Install, Build & Run Automated Tests Locally
 ```bash
 npm install
 npm run build
@@ -30,8 +40,8 @@ All storage-engine, integration, security, and concurrent allocation contention 
 
 ---
 
-## 4. Configure Secrets & Deploy Cloudflare Workers
-Never commit R2 keys into Git or `wrangler.toml`. Push secrets via Wrangler:
+## 5. Optional CLI Secrets & Deployment
+If you prefer Wrangler CLI instead of the Workers Web Console, never commit R2 keys into Git or `wrangler.toml`. Push secrets via Wrangler:
 
 ```bash
 cd cloudflare/api-worker
@@ -39,6 +49,7 @@ npx wrangler login
 
 # JWT signing secret (use a 32+ character random string)
 npx wrangler secret put JWT_SECRET
+npx wrangler secret put ADMIN_SECRET
 
 # R2 Account 1
 npx wrangler secret put R2_1_ACCOUNT_ID

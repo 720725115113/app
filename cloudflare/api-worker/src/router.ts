@@ -1,4 +1,6 @@
 import { jsonSuccess } from "./middleware/response.js";
+import * as adminApi from "./routes/adminApi.js";
+import * as adminUi from "./routes/adminUi.js";
 import * as authRoutes from "./routes/auth.js";
 import * as chatRoutes from "./routes/chat.js";
 import * as callRoutes from "./routes/callsAndNotifications.js";
@@ -42,6 +44,16 @@ function addRoute(method: string, pathPattern: string, handler: RouteHandler): v
   });
 }
 
+// Workers Web Admin Console (No manual CLI required)
+addRoute("GET", "/", adminUi.handleAdminDashboardPage);
+addRoute("GET", "/admin", adminUi.handleAdminDashboardPage);
+addRoute("GET", "/v1/admin/status", adminApi.handleAdminStatus);
+addRoute("POST", "/v1/admin/accounts", adminApi.handleAdminUpsertAccount);
+addRoute("PATCH", "/v1/admin/accounts/quota", adminApi.handleAdminUpdateQuota);
+addRoute("DELETE", "/v1/admin/accounts", adminApi.handleAdminDeleteAccount);
+addRoute("POST", "/v1/admin/accounts/test", adminApi.handleAdminTestBuckets);
+addRoute("POST", "/v1/admin/simulate-upload", adminApi.handleAdminSimulateUpload);
+
 // Health check
 addRoute("GET", "/v1/health", async (ctx) =>
   jsonSuccess(
@@ -78,6 +90,7 @@ addRoute("GET", "/v1/storage/status", storageRoutes.handleStorageStatus);
 addRoute("GET", "/v1/storage/accounts", storageRoutes.handleStorageAccounts);
 addRoute("POST", "/v1/storage/reconcile", storageRoutes.handleReconcileStorage);
 addRoute("POST", "/v1/media/upload/init", storageRoutes.handleUploadInit);
+addRoute("PUT", "/v1/media/proxy-put/:objectId", storageRoutes.handleProxyPutMedia);
 addRoute("POST", "/v1/media/upload/complete", storageRoutes.handleUploadComplete);
 addRoute("POST", "/v1/media/upload/cancel", storageRoutes.handleUploadCancel);
 addRoute("POST", "/v1/media/catalog", storageRoutes.handleRegisterMediaCatalog);

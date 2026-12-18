@@ -1,6 +1,11 @@
 import type { MediaCategory, R2AccountConfig } from "@superapp/contracts";
 import type { R2BucketClient } from "../buckets/s3Adapter.js";
 import { R2S3Client } from "../buckets/r2S3Client.js";
+import {
+  WorkerR2BindingAdapter,
+  type CloudflareR2BucketBinding
+} from "../buckets/workerR2BindingAdapter.js";
+import { loadDynamicRegistry } from "./dynamicRegistry.js";
 
 export const DEFAULT_BUCKET_LIMIT_GB = 9;
 export const BYTES_PER_GB = 1024 * 1024 * 1024;
@@ -103,7 +108,80 @@ export class AccountManager {
   }
 
   static fromEnv(env: Record<string, unknown>): AccountManager {
-    return AccountManager.fromConfigs(loadR2ConfigsFromEnv(env));
+    const entries: AccountClientEntry[] = loadR2ConfigsFromEnv(env).map((config) => ({
+      config,
+      client: new R2S3Client(config)
+    }));
+
+    // Also support a native Cloudflare Worker R2 bucket binding (`R2_PRIMARY` or `BUCKET`)
+    // configured via the Cloudflare Workers Dashboard -> Settings -> Bindings
+    const binding = (env.R2_PRIMARY ?? env.BUCKET) as CloudflareR2BucketBinding | undefined;
+    if (binding && typeof binding.get === "function" && typeof binding.put === "function") {
+      const accountId = String(env.R2_PRIMARY_ACCOUNT_ID ?? "cf_primary");
+      const bucketName = String(env.R2_PRIMARY_BUCKET_NAME ?? "r2-primary");
+      const maxGb = Number(env.MAX_BUCKET_GB ?? DEFAULT_BUCKET_LIMIT_GB);
+      const maxBytes = (Number.isFinite(maxGb) && maxGb > 0 ? maxGb : DEFAULT_BUCKET_LIMIT_GB) * BYTES_PER_GB;
+      const key = AccountManager.bucketKey(accountId, bucketName);
+      if (!entries.some((e) => AccountManager.bucketKey(e.config.accountId, e.config.bucketName) === key)) {
+        entries.unshift({
+          config: {
+            id: "r2_primary_binding",
+            accountId,
+            bucketName,
+            accessKeyId: "",
+            secretAccessKey: "",
+            endpointUrl: "",
+            enabled: true,
+            priority: 0,
+            maxBytes
+          },
+          client: new WorkerR2BindingAdapter(accountId, bucketName, binding)
+        });
+      }
+    }
+
+    return new AccountManager(entries);
+  }
+
+  /**
+   * Loads base accounts from Worker env/bindings and merges accounts + custom quotas
+   * configured through the Cloudflare Workers Web Admin Console (`registry.enc.json`).
+   */
+  static async loadWithDynamicRegistry(env: Record<string, unknown>): Promise<AccountManager> {
+    const base = AccountManager.fromEnv(env);
+    const allBase = base.getAll();
+    if (allBase.length === 0) return base;
+
+    const secret = String(env.ADMIN_SECRET ?? env.JWT_SECRET ?? "");
+    if (!secret) return base;
+
+    const controlClient = base.getPrimaryControlEntry().client;
+    try {
+      const dynamicConfigs = await loadDynamicRegistry(controlClient, secret);
+      if (dynamicConfigs.length === 0) return base;
+
+      const merged = new Map<string, AccountClientEntry>();
+      for (const entry of allBase) {
+        merged.set(
+          AccountManager.bucketKey(entry.config.accountId, entry.config.bucketName),
+          entry
+        );
+      }
+      for (const cfg of dynamicConfigs) {
+        const key = AccountManager.bucketKey(cfg.accountId, cfg.bucketName);
+        const existing = merged.get(key);
+        // Preserve native binding client if this registry entry only overrides quota/enabled/priority
+        const useExistingBinding =
+          existing && !cfg.accessKeyId && !cfg.secretAccessKey;
+        merged.set(key, {
+          config: cfg,
+          client: useExistingBinding ? existing.client : new R2S3Client(cfg)
+        });
+      }
+      return new AccountManager(Array.from(merged.values()));
+    } catch {
+      return base;
+    }
   }
 
   static bucketKey(accountId: string, bucketName: string): string {

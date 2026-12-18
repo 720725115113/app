@@ -67,7 +67,7 @@ export async function handleStorageAccounts(ctx: RequestContext): Promise<Respon
 }
 
 export async function handleUploadInit(ctx: RequestContext): Promise<Response> {
-  const { userId } = await requireAuth(ctx);
+  const { userId, sessionId } = await requireAuth(ctx);
   const body = await parseJsonBody(ctx.request, uploadInitSchema);
 
   const profileRec = await ctx.engine.objectManager.getJson<UserProfileData>(
@@ -81,7 +81,35 @@ export async function handleUploadInit(ctx: RequestContext): Promise<Response> {
     profileRec.envelope.data.storageUsedBytes,
     profileRec.envelope.data.storageQuotaBytes
   );
+
+  // If the target bucket is a native Worker R2 binding (binding://), provide a Worker proxy PUT URL
+  if (init.uploadUrl?.startsWith("binding://")) {
+    const base = (ctx.env.PUBLIC_API_BASE_URL ?? ctx.url.origin).replace(/\/+$/, "");
+    const token = await signJwt(
+      { sub: userId, sid: sessionId, tv: 1, type: "media" },
+      ctx.env.JWT_SECRET,
+      3600
+    );
+    init.uploadUrl = `${base}/v1/media/proxy-put/${init.objectId}?token=${encodeURIComponent(token)}`;
+  }
+
   return jsonSuccess(init, ctx.requestId, 201);
+}
+
+export async function handleProxyPutMedia(ctx: RequestContext): Promise<Response> {
+  const { userId } = await requireAuth(ctx);
+  const objectId = ctx.params.objectId!;
+  const metaRec = await ctx.engine.objectManager.getJson<StorageObjectMetadataData>(
+    UploadManager.metadataKey(objectId)
+  );
+  if (!metaRec || metaRec.envelope.data.ownerId !== userId || metaRec.envelope.data.state !== "PENDING") {
+    throw new HttpError(404, "UPLOAD_NOT_PENDING", "Pending upload not found");
+  }
+  const meta = metaRec.envelope.data;
+  const bytes = new Uint8Array(await ctx.request.arrayBuffer());
+  const client = ctx.engine.accountManager.getClient(meta.accountId, meta.bucketName);
+  const putRes = await client.putObject(meta.objectKey, bytes, { contentType: meta.contentType });
+  return jsonSuccess({ etag: putRes.etag, sizeBytes: putRes.sizeBytes }, ctx.requestId);
 }
 
 export async function handleUploadComplete(ctx: RequestContext): Promise<Response> {
@@ -221,19 +249,23 @@ export async function handleStreamMedia(ctx: RequestContext): Promise<Response> 
 
   // Otherwise return stream authorization descriptors for Direct Range + HLS
   const client = ctx.engine.accountManager.getClient(meta.accountId, meta.bucketName);
-  const directUrl = await client.createPresignedUrl("GET", meta.objectKey, 900);
+  let directUrl = await client.createPresignedUrl("GET", meta.objectKey, 900);
+  const base = (ctx.env.PUBLIC_API_BASE_URL ?? ctx.url.origin).replace(/\/+$/, "");
+  const mediaToken = await signJwt(
+    { sub: userId, sid: sessionId, tv: 1, type: "media" },
+    ctx.env.JWT_SECRET,
+    900
+  );
+  if (directUrl.startsWith("binding://")) {
+    directUrl = `${base}/v1/media/${mediaId}/stream?raw=1&token=${encodeURIComponent(mediaToken)}`;
+  }
+
   const catalogRec = await ctx.engine.objectManager.getJson<MediaRecordData>(
     ObjectManager.buildKey("media", "catalog", `${mediaId}.json`)
   );
 
   let hlsMasterUrl: string | null = null;
   if (catalogRec?.envelope.data.hlsMasterKey) {
-    const mediaToken = await signJwt(
-      { sub: userId, sid: sessionId, tv: 1, type: "media" },
-      ctx.env.JWT_SECRET,
-      900
-    );
-    const base = (ctx.env.PUBLIC_API_BASE_URL ?? "").replace(/\/+$/, "");
     hlsMasterUrl = `${base}/v1/media/${mediaId}/hls/master.m3u8?token=${encodeURIComponent(
       mediaToken
     )}`;
@@ -293,7 +325,7 @@ export async function handleServeHlsAsset(ctx: RequestContext): Promise<Response
 }
 
 export async function handleDownloadMedia(ctx: RequestContext): Promise<Response> {
-  const { userId } = await requireAuth(ctx);
+  const { userId, sessionId } = await requireAuth(ctx);
   const mediaId = ctx.params.mediaId!;
   const metaRec = await ctx.engine.objectManager.getJson<StorageObjectMetadataData>(
     UploadManager.metadataKey(mediaId)
@@ -309,7 +341,16 @@ export async function handleDownloadMedia(ctx: RequestContext): Promise<Response
   }
 
   const client = ctx.engine.accountManager.getClient(meta.accountId, meta.bucketName);
-  const downloadUrl = await client.createPresignedUrl("GET", meta.objectKey, 600);
+  let downloadUrl = await client.createPresignedUrl("GET", meta.objectKey, 600);
+  if (downloadUrl.startsWith("binding://")) {
+    const base = (ctx.env.PUBLIC_API_BASE_URL ?? ctx.url.origin).replace(/\/+$/, "");
+    const mediaToken = await signJwt(
+      { sub: userId, sid: sessionId, tv: 1, type: "media" },
+      ctx.env.JWT_SECRET,
+      600
+    );
+    downloadUrl = `${base}/v1/media/${mediaId}/stream?raw=1&token=${encodeURIComponent(mediaToken)}`;
+  }
   return jsonSuccess(
     {
       objectId: meta.objectId,
@@ -647,7 +688,11 @@ export async function handleDeleteDriveFolder(ctx: RequestContext): Promise<Resp
 }
 
 export async function handleReconcileStorage(ctx: RequestContext): Promise<Response> {
-  await requireAuth(ctx);
+  const adminSecret = ctx.request.headers.get("x-admin-secret");
+  const expectedAdmin = String(ctx.env.ADMIN_SECRET ?? ctx.env.JWT_SECRET ?? "");
+  if (!adminSecret || !expectedAdmin || adminSecret !== expectedAdmin) {
+    await requireAuth(ctx);
+  }
   const deleteOrphans = ctx.url.searchParams.get("deleteOrphans") === "true";
   const reports = [];
   for (const entry of ctx.engine.accountManager.getEnabled()) {

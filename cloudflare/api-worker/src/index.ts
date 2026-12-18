@@ -18,7 +18,9 @@ export function createApiApp(engineOverride?: StorageEngine) {
 
       const requestId = generateId("req");
       try {
-        const engine = engineOverride ?? createStorageEngine(AccountManager.fromEnv(env));
+        const engine =
+          engineOverride ??
+          createStorageEngine(await AccountManager.loadWithDynamicRegistry(env));
         const ctx: RequestContext = {
           request,
           url: new URL(request.url),
@@ -37,7 +39,9 @@ export function createApiApp(engineOverride?: StorageEngine) {
     },
 
     async scheduled(_event: ScheduledEvent, env: WorkerEnv): Promise<void> {
-      const engine = engineOverride ?? createStorageEngine(AccountManager.fromEnv(env));
+      const engine =
+        engineOverride ??
+        createStorageEngine(await AccountManager.loadWithDynamicRegistry(env));
       await engine.recoveryManager.recoverExpiredReservations();
       await purgeExpiredStories(engine);
     }
