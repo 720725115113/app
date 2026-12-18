@@ -2,11 +2,12 @@ import { generateId } from "@superapp/contracts";
 import { AccountManager, createStorageEngine, type StorageEngine } from "@superapp/storage-engine";
 import { jsonSuccess, mapErrorToResponse, withCors } from "./middleware/response.js";
 import { dispatchRoute } from "./router.js";
+import { handleRealtimeRequest } from "./routes/realtime.js";
 import { purgeExpiredStories } from "./routes/socialAndStories.js";
 import { verifyJwt } from "./services/securityService.js";
 import type { RequestContext, WorkerEnv } from "./types.js";
 
-export { jsonSuccess, mapErrorToResponse, verifyJwt };
+export { handleRealtimeRequest, jsonSuccess, mapErrorToResponse, verifyJwt };
 export type { RequestContext, WorkerEnv };
 
 export function createApiApp(engineOverride?: StorageEngine) {

@@ -4,6 +4,7 @@ import * as adminUi from "./routes/adminUi.js";
 import * as authRoutes from "./routes/auth.js";
 import * as chatRoutes from "./routes/chat.js";
 import * as callRoutes from "./routes/callsAndNotifications.js";
+import * as realtimeRoutes from "./routes/realtime.js";
 import * as socialRoutes from "./routes/socialAndStories.js";
 import * as storageRoutes from "./routes/storageAndMedia.js";
 import { HttpError, type RequestContext } from "./types.js";
@@ -154,7 +155,8 @@ addRoute("POST", "/v1/stories/:storyId/reply", socialRoutes.handleReplyStory);
 addRoute("POST", "/v1/stories/:storyId/react", socialRoutes.handleReactStory);
 addRoute("POST", "/v1/reports", socialRoutes.handleCreateReport);
 
-// Calls & Notifications
+// Calls, Realtime & Notifications
+addRoute("GET", "/v1/realtime", realtimeRoutes.handleRealtimeWebSocket);
 addRoute("POST", "/v1/calls", callRoutes.handleStartCall);
 addRoute("POST", "/v1/calls/:callId/join", callRoutes.handleJoinCall);
 addRoute("POST", "/v1/calls/:callId/end", callRoutes.handleEndCall);

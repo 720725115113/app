@@ -7,7 +7,7 @@ APP_ENV = "development"
 MAX_BUCKET_GB = "9"
 ACCESS_TOKEN_TTL_SECONDS = "900"
 REFRESH_TOKEN_TTL_SECONDS = "2592000"
-PUBLIC_API_BASE_URL = "https://api.yourdomain.com"
+PUBLIC_API_BASE_URL = "https://app.luminacloud3.workers.dev"
 
 [observability]
 enabled = true
@@ -20,14 +20,14 @@ name = "super-app-api-staging"
 [env.staging.vars]
 APP_ENV = "staging"
 MAX_BUCKET_GB = "9"
-PUBLIC_API_BASE_URL = "https://staging-api.yourdomain.com"
+PUBLIC_API_BASE_URL = "https://super-app-api-staging.luminacloud3.workers.dev"
 
 [env.production]
 name = "super-app-api-production"
 [env.production.vars]
 APP_ENV = "production"
 MAX_BUCKET_GB = "9"
-PUBLIC_API_BASE_URL = "https://api.yourdomain.com"
+PUBLIC_API_BASE_URL = "https://app.luminacloud3.workers.dev"
 
 # Secrets must be configured via `wrangler secret put` (never committed):
 # - JWT_SECRET

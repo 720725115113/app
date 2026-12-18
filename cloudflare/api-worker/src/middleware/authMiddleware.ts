@@ -3,7 +3,9 @@ import { ObjectManager } from "@superapp/storage-engine";
 import { HttpError, type RequestContext } from "../types.js";
 import { verifyJwt } from "../services/securityService.js";
 
-export async function requireAuth(ctx: RequestContext): Promise<{ userId: string; sessionId: string }> {
+export async function requireAuth(
+  ctx: RequestContext
+): Promise<{ userId: string; sessionId: string; tokenVersion: number }> {
   const authHeader = ctx.request.headers.get("authorization");
   const tokenParam = ctx.url.searchParams.get("token");
   const rawToken =
@@ -33,5 +35,5 @@ export async function requireAuth(ctx: RequestContext): Promise<{ userId: string
 
   ctx.userId = claims.sub;
   ctx.sessionId = claims.sid;
-  return { userId: claims.sub, sessionId: claims.sid };
+  return { userId: claims.sub, sessionId: claims.sid, tokenVersion: credRec.envelope.data.tokenVersion };
 }

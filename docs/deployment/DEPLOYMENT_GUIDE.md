@@ -77,7 +77,7 @@ npx wrangler secret put JWT_SECRET
 npx wrangler deploy
 ```
 
-Update `PUBLIC_API_BASE_URL` in `cloudflare/api-worker/wrangler.toml` to your deployed `*.workers.dev` or custom API domain (e.g. `https://api.yourdomain.com`).
+Update `PUBLIC_API_BASE_URL` in `wrangler.toml` and `cloudflare/api-worker/wrangler.toml` to your deployed `*.workers.dev` or custom API domain (currently `https://app.luminacloud3.workers.dev`).
 
 ---
 
@@ -99,7 +99,7 @@ BACKUP_ACCOUNT_ID=... BACKUP_BUCKET_NAME=... npm run backup:storage
 ---
 
 ## 6. Build & Run the Android App
-1. Open `android/core/network/build.gradle.kts` and replace `"https://api.yourdomain.com/"` in `API_BASE_URL` with your deployed Cloudflare Worker URL (must end with `/`).
+1. Open `android/core/network/build.gradle.kts` and verify `API_BASE_URL` points to your deployed Cloudflare Worker URL (currently `"https://app.luminacloud3.workers.dev/"`, must end with `/`).
 2. Open the `android/` directory in **Android Studio**, let Gradle sync, and click **Run** on an Android device or emulator (API 26+), OR build via CLI:
    ```bash
    cd android

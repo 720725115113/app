@@ -67,7 +67,7 @@ export async function handleStorageAccounts(ctx: RequestContext): Promise<Respon
 }
 
 export async function handleUploadInit(ctx: RequestContext): Promise<Response> {
-  const { userId, sessionId } = await requireAuth(ctx);
+  const { userId, sessionId, tokenVersion } = await requireAuth(ctx);
   const body = await parseJsonBody(ctx.request, uploadInitSchema);
 
   const profileRec = await ctx.engine.objectManager.getJson<UserProfileData>(
@@ -82,15 +82,31 @@ export async function handleUploadInit(ctx: RequestContext): Promise<Response> {
     profileRec.envelope.data.storageQuotaBytes
   );
 
-  // If the target bucket is a native Worker R2 binding (binding://), provide a Worker proxy PUT URL
-  if (init.uploadUrl?.startsWith("binding://")) {
+  // If the target bucket is a native Worker R2 binding (binding://), provide Worker proxy PUT URL(s)
+  const needsSingleProxy = Boolean(init.uploadUrl?.startsWith("binding://"));
+  const needsMultipartProxy = init.partUrls.some((p) => p.uploadUrl.startsWith("binding://"));
+  if (needsSingleProxy || needsMultipartProxy) {
     const base = (ctx.env.PUBLIC_API_BASE_URL ?? ctx.url.origin).replace(/\/+$/, "");
     const token = await signJwt(
-      { sub: userId, sid: sessionId, tv: 1, type: "media" },
+      { sub: userId, sid: sessionId, tv: tokenVersion, type: "media" },
       ctx.env.JWT_SECRET,
       3600
     );
-    init.uploadUrl = `${base}/v1/media/proxy-put/${init.objectId}?token=${encodeURIComponent(token)}`;
+    if (needsSingleProxy) {
+      init.uploadUrl = `${base}/v1/media/proxy-put/${init.objectId}?token=${encodeURIComponent(token)}`;
+    }
+    if (needsMultipartProxy && init.multipartUploadId) {
+      init.partUrls = init.partUrls.map((part) =>
+        part.uploadUrl.startsWith("binding://")
+          ? {
+              partNumber: part.partNumber,
+              uploadUrl: `${base}/v1/media/proxy-put/${init.objectId}?token=${encodeURIComponent(
+                token
+              )}&uploadId=${encodeURIComponent(init.multipartUploadId!)}&partNumber=${part.partNumber}`
+            }
+          : part
+      );
+    }
   }
 
   return jsonSuccess(init, ctx.requestId, 201);
@@ -108,8 +124,30 @@ export async function handleProxyPutMedia(ctx: RequestContext): Promise<Response
   const meta = metaRec.envelope.data;
   const bytes = new Uint8Array(await ctx.request.arrayBuffer());
   const client = ctx.engine.accountManager.getClient(meta.accountId, meta.bucketName);
+
+  const uploadId = ctx.url.searchParams.get("uploadId");
+  const partNumberRaw = ctx.url.searchParams.get("partNumber");
+  if (uploadId || partNumberRaw) {
+    const partNumber = Number(partNumberRaw);
+    if (!uploadId || !Number.isInteger(partNumber) || partNumber < 1) {
+      throw new HttpError(400, "INVALID_MULTIPART_PART", "Valid uploadId and partNumber are required");
+    }
+    const partRes = await client.uploadPart(meta.objectKey, uploadId, partNumber, bytes);
+    return jsonSuccess(
+      { etag: partRes.etag, partNumber, sizeBytes: bytes.byteLength },
+      ctx.requestId,
+      200,
+      { etag: `"${partRes.etag}"` }
+    );
+  }
+
   const putRes = await client.putObject(meta.objectKey, bytes, { contentType: meta.contentType });
-  return jsonSuccess({ etag: putRes.etag, sizeBytes: putRes.sizeBytes }, ctx.requestId);
+  return jsonSuccess(
+    { etag: putRes.etag, sizeBytes: putRes.sizeBytes },
+    ctx.requestId,
+    200,
+    { etag: `"${putRes.etag}"` }
+  );
 }
 
 export async function handleUploadComplete(ctx: RequestContext): Promise<Response> {
@@ -210,7 +248,7 @@ export async function handleRestoreMedia(ctx: RequestContext): Promise<Response>
 }
 
 export async function handleStreamMedia(ctx: RequestContext): Promise<Response> {
-  const { userId, sessionId } = await requireAuth(ctx);
+  const { userId, sessionId, tokenVersion } = await requireAuth(ctx);
   const mediaId = ctx.params.mediaId!;
   const metaRec = await ctx.engine.objectManager.getJson<StorageObjectMetadataData>(
     UploadManager.metadataKey(mediaId)
@@ -252,7 +290,7 @@ export async function handleStreamMedia(ctx: RequestContext): Promise<Response> 
   let directUrl = await client.createPresignedUrl("GET", meta.objectKey, 900);
   const base = (ctx.env.PUBLIC_API_BASE_URL ?? ctx.url.origin).replace(/\/+$/, "");
   const mediaToken = await signJwt(
-    { sub: userId, sid: sessionId, tv: 1, type: "media" },
+    { sub: userId, sid: sessionId, tv: tokenVersion, type: "media" },
     ctx.env.JWT_SECRET,
     900
   );
@@ -325,7 +363,7 @@ export async function handleServeHlsAsset(ctx: RequestContext): Promise<Response
 }
 
 export async function handleDownloadMedia(ctx: RequestContext): Promise<Response> {
-  const { userId, sessionId } = await requireAuth(ctx);
+  const { userId, sessionId, tokenVersion } = await requireAuth(ctx);
   const mediaId = ctx.params.mediaId!;
   const metaRec = await ctx.engine.objectManager.getJson<StorageObjectMetadataData>(
     UploadManager.metadataKey(mediaId)
@@ -345,7 +383,7 @@ export async function handleDownloadMedia(ctx: RequestContext): Promise<Response
   if (downloadUrl.startsWith("binding://")) {
     const base = (ctx.env.PUBLIC_API_BASE_URL ?? ctx.url.origin).replace(/\/+$/, "");
     const mediaToken = await signJwt(
-      { sub: userId, sid: sessionId, tv: 1, type: "media" },
+      { sub: userId, sid: sessionId, tv: tokenVersion, type: "media" },
       ctx.env.JWT_SECRET,
       600
     );
@@ -474,7 +512,7 @@ export async function handleCreateShareLink(ctx: RequestContext): Promise<Respon
     ...cur,
     shareToken
   }));
-  const base = (ctx.env.PUBLIC_API_BASE_URL ?? "").replace(/\/+$/, "");
+  const base = (ctx.env.PUBLIC_API_BASE_URL ?? ctx.url.origin).replace(/\/+$/, "");
   return jsonSuccess(
     {
       shareToken,

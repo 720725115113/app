@@ -131,6 +131,7 @@ describe("Workers Web Console, Dynamic Encrypted Registry & Native R2 Binding", 
 
   it("supports native Cloudflare Worker R2Bucket binding with proxy upload and Range reads", async () => {
     const store = new Map<string, { body: Uint8Array; etag: string; contentType: string }>();
+    const multipartStore = new Map<string, { key: string; parts: Map<number, { bytes: Uint8Array; etag: string }> }>();
     const fakeBinding: CloudflareR2BucketBinding = {
       async put(key, value, options) {
         const bytes =
@@ -183,11 +184,40 @@ describe("Workers Web Console, Dynamic Encrypted Registry & Native R2 Binding", 
           .map(([key, v]) => ({ key, size: v.body.byteLength, etag: v.etag, uploaded: new Date() }));
         return { objects, truncated: false };
       },
-      async createMultipartUpload() {
-        return { uploadId: "mpu_binding_1" };
+      async createMultipartUpload(key) {
+        const uploadId = `mpu_${multipartStore.size + 1}`;
+        multipartStore.set(uploadId, { key, parts: new Map() });
+        return { uploadId };
       },
-      resumeMultipartUpload() {
-        throw new Error("not used in single-part test");
+      resumeMultipartUpload(key, uploadId) {
+        return {
+          async uploadPart(partNumber, value) {
+            const bytes = new Uint8Array(value as ArrayBuffer);
+            const etag = (await sha256Hex(bytes)).slice(0, 16);
+            multipartStore.get(uploadId)?.parts.set(partNumber, { bytes, etag });
+            return { partNumber, etag };
+          },
+          async complete(uploadedParts) {
+            const entry = multipartStore.get(uploadId);
+            const chunks = uploadedParts
+              .slice()
+              .sort((a, b) => a.partNumber - b.partNumber)
+              .map((p) => entry!.parts.get(p.partNumber)!.bytes);
+            const total = chunks.reduce((sum, c) => sum + c.byteLength, 0);
+            const merged = new Uint8Array(total);
+            let offset = 0;
+            for (const c of chunks) {
+              merged.set(c, offset);
+              offset += c.byteLength;
+            }
+            const etag = (await sha256Hex(merged)).slice(0, 16);
+            store.set(key, { body: merged, etag, contentType: "application/octet-stream" });
+            return { etag, size: total };
+          },
+          async abort() {
+            multipartStore.delete(uploadId);
+          }
+        };
       }
     };
 
@@ -276,5 +306,66 @@ describe("Workers Web Console, Dynamic Encrypted Registry & Native R2 Binding", 
     expect(loaded.getEntry("cf_acct_primary", "primary-bound-bucket").config.maxBytes).toBe(
       2 * BYTES_PER_GB
     );
+
+    // Multipart upload via binding proxy-put + ETag header + share link origin fallback + /v1/realtime
+    const mpuBytes = new TextEncoder().encode("MULTIPART_PAYLOAD_TEST");
+    const mpuInit = await app.fetch(
+      new Request("https://worker.test/v1/media/upload/init", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          fileName: "multipart.bin",
+          contentType: "application/octet-stream",
+          sizeBytes: mpuBytes.byteLength,
+          checksumSha256: await sha256Hex(mpuBytes),
+          category: "document",
+          multipart: true
+        })
+      }),
+      env
+    );
+    expect(mpuInit.status).toBe(201);
+    const mpuInitJson = (await mpuInit.json()) as any;
+    expect(mpuInitJson.data.partUrls[0].uploadUrl).toContain("/v1/media/proxy-put/");
+    expect(mpuInitJson.data.partUrls[0].uploadUrl).toContain("partNumber=1");
+
+    const partPut = await app.fetch(
+      new Request(mpuInitJson.data.partUrls[0].uploadUrl, {
+        method: "PUT",
+        body: mpuBytes
+      }),
+      env
+    );
+    expect(partPut.status).toBe(200);
+    const partEtag = partPut.headers.get("etag")?.replace(/"/g, "") ?? "";
+    expect(partEtag.length).toBeGreaterThan(0);
+
+    const mpuComp = await app.fetch(
+      new Request("https://worker.test/v1/media/upload/complete", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          objectId: mpuInitJson.data.objectId,
+          reservationId: mpuInitJson.data.reservationId,
+          multipartUploadId: mpuInitJson.data.multipartUploadId,
+          parts: [{ partNumber: 1, etag: partEtag }]
+        })
+      }),
+      env
+    );
+    expect(mpuComp.status).toBe(200);
+
+    const shareRes = await app.fetch(
+      new Request(`https://worker.test/v1/media/${mpuInitJson.data.objectId}/share`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` }
+      }),
+      env
+    );
+    const shareJson = (await shareRes.json()) as any;
+    expect(shareJson.data.shareUrl).toContain("https://worker.test/v1/media/");
+
+    const rtStatus = await app.fetch(new Request("https://worker.test/v1/realtime"), env);
+    expect(rtStatus.status).toBe(200);
   });
 });

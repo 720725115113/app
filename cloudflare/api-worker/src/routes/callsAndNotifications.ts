@@ -83,7 +83,9 @@ export async function handleStartCall(ctx: RequestContext): Promise<Response> {
     });
   }
 
-  const base = (ctx.env.PUBLIC_API_BASE_URL ?? "https://api.yourdomain.com").replace(/^http/, "ws");
+  const base = (ctx.env.PUBLIC_API_BASE_URL ?? ctx.url.origin)
+    .replace(/^http/, "ws")
+    .replace(/\/+$/, "");
   const resp: StartCallResponse = {
     call,
     iceServers: getIceServers(ctx),

@@ -12,7 +12,7 @@ android {
 
     defaultConfig {
         minSdk = 26
-        buildConfigField("String", "API_BASE_URL", "\"https://api.yourdomain.com/\"")
+        buildConfigField("String", "API_BASE_URL", "\"https://app.luminacloud3.workers.dev/\"")
     }
 
     buildFeatures {

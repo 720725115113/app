@@ -67,11 +67,17 @@ export function mapErrorToResponse(err: unknown, requestId: string): Response {
 }
 
 export function withCors(response: Response): Response {
+  if (response.status === 101) {
+    return response;
+  }
   const headers = new Headers(response.headers);
   headers.set("access-control-allow-origin", "*");
   headers.set("access-control-allow-methods", "GET,POST,PATCH,PUT,DELETE,OPTIONS");
-  headers.set("access-control-allow-headers", "authorization,content-type,range,x-idempotency-key");
-  headers.set("access-control-expose-headers", "content-range,accept-ranges,content-length,x-request-id");
+  headers.set(
+    "access-control-allow-headers",
+    "authorization,content-type,range,x-idempotency-key,x-admin-secret"
+  );
+  headers.set("access-control-expose-headers", "content-range,accept-ranges,content-length,x-request-id,etag");
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,

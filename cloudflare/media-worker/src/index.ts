@@ -27,7 +27,7 @@ export default {
           variants: MediaRecordData["hlsVariants"];
           thumbnailObjectKey?: string;
         };
-        const engine = createStorageEngine(AccountManager.fromEnv(env));
+        const engine = createStorageEngine(await AccountManager.loadWithDynamicRegistry(env));
         const key = ObjectManager.buildKey("media", "catalog", `${payload.mediaId}.json`);
         const updated = await engine.objectManager.updateJsonCas<MediaRecordData>(key, (cur) => ({
           ...cur,
