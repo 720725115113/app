@@ -26,16 +26,41 @@ data class AuthTokensDto(
 )
 
 @Serializable
+data class PrivacySettingsDto(
+    val profileVisibility: String = "PUBLIC",
+    val allowMessageFrom: String = "EVERYONE",
+    val showOnlineStatus: Boolean = true,
+    val showReadReceipts: Boolean = true,
+    val allowStoryReplies: Boolean = true
+)
+
+@Serializable
 data class UserProfileDto(
     val userId: String,
     val displayName: String,
     val username: String,
     val bio: String = "",
     val avatarObjectId: String? = null,
+    val privacy: PrivacySettingsDto = PrivacySettingsDto(),
+    val blockedUserIds: List<String> = emptyList(),
     val followerCount: Int = 0,
     val followingCount: Int = 0,
     val storageUsedBytes: Long = 0,
     val storageQuotaBytes: Long = 0
+)
+
+@Serializable
+data class UpdateProfileRequestDto(
+    val displayName: String? = null,
+    val username: String? = null,
+    val bio: String? = null,
+    val avatarObjectId: String? = null,
+    val privacy: PrivacySettingsDto? = null
+)
+
+@Serializable
+data class UsersSearchPageDto(
+    val users: List<UserProfileDto> = emptyList()
 )
 
 @Serializable
@@ -79,29 +104,6 @@ data class RefreshRequestDto(
 )
 
 @Serializable
-data class BucketSummaryDto(
-    val accountId: String,
-    val bucketName: String,
-    val enabled: Boolean,
-    val priority: Int,
-    val health: String,
-    val maxBytes: Long,
-    val usedBytes: Long,
-    val reservedBytes: Long,
-    val availableBytes: Long,
-    val objectCount: Int
-)
-
-@Serializable
-data class StorageOverviewDto(
-    val buckets: List<BucketSummaryDto>,
-    val totalMaxBytes: Long,
-    val totalUsedBytes: Long,
-    val totalReservedBytes: Long,
-    val totalAvailableBytes: Long
-)
-
-@Serializable
 data class UploadInitRequestDto(
     val fileName: String,
     val contentType: String,
@@ -123,8 +125,6 @@ data class UploadPartTargetDto(
 data class UploadInitResponseDto(
     val objectId: String,
     val reservationId: String,
-    val accountId: String,
-    val bucketName: String,
     val objectKey: String,
     val uploadMode: String,
     val uploadUrl: String? = null,
@@ -153,8 +153,6 @@ data class UploadCompleteRequestDto(
 data class StorageObjectDto(
     val objectId: String,
     val ownerId: String,
-    val accountId: String,
-    val bucketName: String,
     val objectKey: String,
     val fileName: String,
     val folderId: String? = null,
@@ -162,7 +160,9 @@ data class StorageObjectDto(
     val category: String,
     val sizeBytes: Long,
     val checksumSha256: String,
-    val state: String
+    val state: String,
+    val shareToken: String? = null,
+    val isPublic: Boolean = false
 )
 
 @Serializable
@@ -193,12 +193,24 @@ data class DownloadAuthDto(
 )
 
 @Serializable
+data class CreateChatRequestDto(
+    val type: String = "DIRECT",
+    val participantIds: List<String>,
+    val title: String? = null,
+    val description: String? = null
+)
+
+@Serializable
 data class ConversationDto(
     val conversationId: String,
     val type: String,
     val title: String? = null,
     val description: String? = null,
+    val createdBy: String = "",
     val participantIds: List<String> = emptyList(),
+    val pinnedMessageIds: List<String> = emptyList(),
+    val inviteCode: String? = null,
+    val lastMessageId: String? = null,
     val lastMessageAt: String? = null,
     val messageSequence: Int = 0
 )
@@ -217,7 +229,12 @@ data class ChatMessageDto(
     val contentType: String,
     val text: String? = null,
     val attachmentObjectId: String? = null,
+    val replyToMessageId: String? = null,
+    val forwardedFromMessageId: String? = null,
+    val editedAt: String? = null,
+    val deletedForAllAt: String? = null,
     val status: String,
+    val reactions: Map<String, List<String>> = emptyMap(),
     val createdAt: String
 )
 
@@ -231,7 +248,46 @@ data class SendMessageRequestDto(
     val contentType: String = "TEXT",
     val text: String? = null,
     val attachmentObjectId: String? = null,
-    val replyToMessageId: String? = null
+    val replyToMessageId: String? = null,
+    val forwardedFromMessageId: String? = null
+)
+
+@Serializable
+data class EditMessageRequestDto(
+    val text: String
+)
+
+@Serializable
+data class ReactMessageRequestDto(
+    val emoji: String
+)
+
+@Serializable
+data class PinMessageRequestDto(
+    val messageId: String
+)
+
+@Serializable
+data class MessageReceiptRequestDto(
+    val messageId: String,
+    val status: String
+)
+
+@Serializable
+data class MuteChatRequestDto(
+    val mutedUntil: String? = null
+)
+
+@Serializable
+data class UpdateGroupRequestDto(
+    val title: String? = null,
+    val description: String? = null
+)
+
+@Serializable
+data class AddGroupMemberRequestDto(
+    val userId: String,
+    val role: String = "MEMBER"
 )
 
 @Serializable
@@ -258,10 +314,18 @@ data class CreatePostRequestDto(
 )
 
 @Serializable
+data class CreateStoryRequestDto(
+    val mediaObjectId: String? = null,
+    val mediaKind: String = "TEXT",
+    val caption: String? = null,
+    val visibility: String = "FOLLOWERS"
+)
+
+@Serializable
 data class StoryDto(
     val storyId: String,
     val authorId: String,
-    val mediaObjectId: String,
+    val mediaObjectId: String = "",
     val mediaKind: String,
     val caption: String? = null,
     val expiresAt: String,
@@ -274,13 +338,42 @@ data class StoriesListDto(
 )
 
 @Serializable
+data class StoryViewerDto(
+    val storyId: String,
+    val viewerId: String,
+    val viewedAt: String
+)
+
+@Serializable
+data class StoryViewersPageDto(
+    val viewers: List<StoryViewerDto> = emptyList()
+)
+
+@Serializable
+data class ReplyStoryRequestDto(
+    val text: String
+)
+
+@Serializable
+data class ReactStoryRequestDto(
+    val emoji: String
+)
+
+@Serializable
 data class CallSessionDto(
     val callId: String,
     val callerId: String,
     val calleeIds: List<String>,
     val callType: String,
     val status: String,
+    val startedAt: String? = null,
+    val endedAt: String? = null,
     val durationSeconds: Int = 0
+)
+
+@Serializable
+data class CallsHistoryPageDto(
+    val calls: List<CallSessionDto> = emptyList()
 )
 
 @Serializable
@@ -298,6 +391,12 @@ data class StartCallResponseDto(
 )
 
 @Serializable
+data class JoinCallResponseDto(
+    val call: CallSessionDto,
+    val iceServers: List<IceServerDto>
+)
+
+@Serializable
 data class StartCallRequestDto(
     val calleeIds: List<String>,
     val callType: String,
@@ -310,6 +409,8 @@ data class NotificationDto(
     val type: String,
     val title: String,
     val body: String,
+    val entityId: String? = null,
+    val entityType: String? = null,
     val readAt: String? = null
 )
 

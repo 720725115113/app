@@ -8,32 +8,52 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 
-private val HighContrastLightColors = lightColorScheme(
-    primary = Color(0xFF005AC1),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFD8E2FF),
-    onPrimaryContainer = Color(0xFF000000),
-    secondary = Color(0xFF006D5B),
-    onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFC8F5EA),
-    onSecondaryContainer = Color(0xFF000000),
-    tertiary = Color(0xFF9C4100),
-    onTertiary = Color(0xFFFFFFFF),
-    background = Color(0xFFF5F7FB),
-    onBackground = Color(0xFF000000),
-    surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF000000),
-    surfaceVariant = Color(0xFFE8EEF7),
-    onSurfaceVariant = Color(0xFF000000),
-    surfaceContainerLowest = Color(0xFFFFFFFF),
+object WhatsAppColors {
+    val TealDark = Color(0xFF008069)
+    val Green = Color(0xFF25D366)
+    val GreenSoft = Color(0xFFD9FDD3)
+    val ChatWallpaper = Color(0xFFEFEAE2)
+    val IncomingBubble = Color(0xFFFFFFFF)
+    val OutgoingBubble = Color(0xFFD9FDD3)
+    val BlueTick = Color(0xFF53BDEB)
+    val GrayTick = Color(0xFF667781)
+    val TextPrimary = Color(0xFF000000)
+    val TextSecondary = Color(0xFF3B4A54)
+    val SurfaceWhite = Color(0xFFFFFFFF)
+    val BackgroundLight = Color(0xFFF7F8FA)
+    val Divider = Color(0xFFE9EDEF)
+    val UnreadBadge = Color(0xFF25D366)
+    val ChipSelected = Color(0xFFD9FDD3)
+    val ChipUnselected = Color(0xFFF0F2F5)
+    val DangerRed = Color(0xFFD92D20)
+}
+
+private val WhatsAppLightColors = lightColorScheme(
+    primary = WhatsAppColors.TealDark,
+    onPrimary = Color.White,
+    primaryContainer = WhatsAppColors.GreenSoft,
+    onPrimaryContainer = Color.Black,
+    secondary = WhatsAppColors.Green,
+    onSecondary = Color.White,
+    secondaryContainer = WhatsAppColors.ChipSelected,
+    onSecondaryContainer = Color.Black,
+    tertiary = Color(0xFF027EB5),
+    onTertiary = Color.White,
+    background = WhatsAppColors.SurfaceWhite,
+    onBackground = Color.Black,
+    surface = WhatsAppColors.SurfaceWhite,
+    onSurface = Color.Black,
+    surfaceVariant = WhatsAppColors.ChipUnselected,
+    onSurfaceVariant = Color.Black,
+    surfaceContainerLowest = Color.White,
     surfaceContainerLow = Color(0xFFF8FAFC),
-    surfaceContainer = Color(0xFFF1F5F9),
-    surfaceContainerHigh = Color(0xFFE2E8F0),
-    surfaceContainerHighest = Color(0xFFD8E0EC),
-    outline = Color(0xFF334155),
-    outlineVariant = Color(0xFFCBD5E1),
-    error = Color(0xFFB91C1C),
-    onError = Color(0xFFFFFFFF)
+    surfaceContainer = WhatsAppColors.ChipUnselected,
+    surfaceContainerHigh = Color(0xFFE9EDEF),
+    surfaceContainerHighest = Color(0xFFDDE3E7),
+    outline = Color(0xFF54656F),
+    outlineVariant = WhatsAppColors.Divider,
+    error = WhatsAppColors.DangerRed,
+    onError = Color.White
 )
 
 @Composable
@@ -42,11 +62,11 @@ fun SuperAppTheme(
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
-        colorScheme = HighContrastLightColors
+        colorScheme = WhatsAppLightColors
     ) {
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = HighContrastLightColors.background,
+            color = WhatsAppColors.SurfaceWhite,
             contentColor = Color.Black,
             content = content
         )

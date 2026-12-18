@@ -273,6 +273,41 @@ export async function handleDeleteMessage(ctx: RequestContext): Promise<Response
   return jsonSuccess(updated!.envelope.data, ctx.requestId);
 }
 
+export async function handleReactMessage(ctx: RequestContext): Promise<Response> {
+  const { userId } = await requireAuth(ctx);
+  const chatId = ctx.params.chatId!;
+  const messageId = ctx.params.messageId!;
+  await assertParticipant(ctx, chatId, userId);
+
+  const body = await parseJsonBody(
+    ctx.request,
+    z.object({ emoji: z.string().trim().min(1).max(16) })
+  );
+  const mKey = messageKey(chatId, messageId);
+  const existing = await ctx.engine.objectManager.getJson<ChatMessageData>(mKey);
+  if (!existing) throw new HttpError(404, "MESSAGE_NOT_FOUND", "Message not found");
+
+  const updated = await ctx.engine.objectManager.updateJsonCas<ChatMessageData>(mKey, (cur) => {
+    const reactions: Record<string, string[]> = { ...(cur.reactions ?? {}) };
+    const currentList = reactions[body.emoji] ?? [];
+    if (currentList.includes(userId)) {
+      const filtered = currentList.filter((id) => id !== userId);
+      if (filtered.length === 0) {
+        delete reactions[body.emoji];
+      } else {
+        reactions[body.emoji] = filtered;
+      }
+    } else {
+      reactions[body.emoji] = [...currentList, userId];
+    }
+    return {
+      ...cur,
+      reactions
+    };
+  });
+  return jsonSuccess(updated!.envelope.data, ctx.requestId);
+}
+
 export async function handleMessageReceipt(ctx: RequestContext): Promise<Response> {
   const { userId } = await requireAuth(ctx);
   const chatId = ctx.params.chatId!;

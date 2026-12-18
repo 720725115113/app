@@ -223,6 +223,11 @@ export class AuthService {
       profile,
       { ifNoneMatch: "*" }
     );
+    await this.engine.indexManager.appendToShardedIndex("users/directory", {
+      id: userId,
+      key: AuthService.profileKey(userId),
+      createdAt: new Date().toISOString()
+    });
 
     const issued = await this.issueSession(
       profile,

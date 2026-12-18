@@ -1,5 +1,8 @@
 package com.superapp.core.filemanager
 
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import com.superapp.core.common.AppResult
 import com.superapp.core.network.CompletedPartDto
 import com.superapp.core.network.StorageObjectDto
@@ -105,6 +108,51 @@ class R2UploadCoordinator @Inject constructor(
         } catch (t: Throwable) {
             AppResult.Error("UPLOAD_EXCEPTION", t.message ?: "Unexpected upload failure", t)
         }
+    }
+
+    suspend fun uploadUri(
+        context: Context,
+        uri: Uri,
+        category: String = "document",
+        folderId: String? = null
+    ): AppResult<StorageObjectDto> = withContext(Dispatchers.IO) {
+        try {
+            val resolver = context.contentResolver
+            val mimeType = resolver.getType(uri) ?: "application/octet-stream"
+            val fileName = resolveFileName(context, uri)
+            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: return@withContext AppResult.Error("READ_FAILED", "Could not read selected file")
+            val resolvedCategory = when {
+                category != "auto" -> category
+                mimeType.startsWith("image/") -> "image"
+                mimeType.startsWith("video/") -> "video"
+                mimeType.startsWith("audio/") -> "music"
+                else -> "document"
+            }
+            uploadBytes(
+                fileName = fileName,
+                contentType = mimeType,
+                category = resolvedCategory,
+                bytes = bytes,
+                folderId = folderId
+            )
+        } catch (t: Throwable) {
+            AppResult.Error("URI_UPLOAD_FAILED", t.message ?: "Failed to upload selected file", t)
+        }
+    }
+
+    private fun resolveFileName(context: Context, uri: Uri): String {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        val name = cursor.getString(idx)
+                        if (!name.isNullOrBlank()) return name
+                    }
+                }
+            }
+        return "attachment_${System.currentTimeMillis()}"
     }
 
     fun sha256Hex(stream: InputStream): String {

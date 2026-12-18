@@ -40,7 +40,7 @@ export interface StoryData {
   storyId: string;
   authorId: string;
   mediaObjectId: string;
-  mediaKind: "IMAGE" | "VIDEO";
+  mediaKind: "IMAGE" | "VIDEO" | "TEXT";
   caption: string | null;
   visibility: "PUBLIC" | "FOLLOWERS";
   expiresAt: string;
@@ -77,8 +77,8 @@ export interface CreateCommentRequest {
 }
 
 export interface CreateStoryRequest {
-  mediaObjectId: string;
-  mediaKind: "IMAGE" | "VIDEO";
+  mediaObjectId?: string;
+  mediaKind: "IMAGE" | "VIDEO" | "TEXT";
   caption?: string;
   visibility?: "PUBLIC" | "FOLLOWERS";
 }

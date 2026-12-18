@@ -1,4 +1,6 @@
 import {
+  hashEmail,
+  hashPhone,
   loginEmailSchema,
   loginPhoneSchema,
   passwordChangeSchema,
@@ -9,6 +11,7 @@ import {
   type SessionData,
   type UserProfileData
 } from "@superapp/contracts";
+import { IndexManager } from "@superapp/storage-engine";
 import { requireAuth } from "../middleware/authMiddleware.js";
 import { enforceRateLimit } from "../middleware/rateLimiter.js";
 import { jsonSuccess } from "../middleware/response.js";
@@ -129,6 +132,74 @@ export async function handleUpdateMe(ctx: RequestContext): Promise<Response> {
   );
   if (!updated) throw new HttpError(404, "USER_NOT_FOUND", "User profile not found");
   return jsonSuccess(updated.envelope.data, ctx.requestId);
+}
+
+export async function handleSearchUsers(ctx: RequestContext): Promise<Response> {
+  const { userId: requesterId } = await requireAuth(ctx);
+  const q = (ctx.url.searchParams.get("q") ?? "").trim();
+  const qLower = q.toLowerCase();
+
+  const matches = new Map<string, UserProfileData>();
+  const addIfVisible = (profile: UserProfileData | undefined | null) => {
+    if (!profile || profile.status !== "ACTIVE") return;
+    if (profile.userId === requesterId) return;
+    if (profile.blockedUserIds.includes(requesterId)) return;
+    matches.set(profile.userId, profile);
+  };
+
+  if (q.includes("@")) {
+    const emailHash = await hashEmail(q);
+    const idx = await ctx.engine.objectManager.getJson<{ userId: string }>(
+      IndexManager.emailIndexKey(emailHash)
+    );
+    if (idx) {
+      const rec = await ctx.engine.objectManager.getJson<UserProfileData>(
+        AuthService.profileKey(idx.envelope.data.userId)
+      );
+      addIfVisible(rec?.envelope.data);
+    }
+  } else if (/^\+?[1-9]\d{6,14}$/.test(q)) {
+    const phoneHash = await hashPhone(q);
+    const idx = await ctx.engine.objectManager.getJson<{ userId: string }>(
+      IndexManager.phoneIndexKey(phoneHash)
+    );
+    if (idx) {
+      const rec = await ctx.engine.objectManager.getJson<UserProfileData>(
+        AuthService.profileKey(idx.envelope.data.userId)
+      );
+      addIfVisible(rec?.envelope.data);
+    }
+  } else if (q.startsWith("usr_")) {
+    const rec = await ctx.engine.objectManager.getJson<UserProfileData>(AuthService.profileKey(q));
+    addIfVisible(rec?.envelope.data);
+  }
+
+  const page = await ctx.engine.indexManager.paginateIndex("users/directory", 50, null, true);
+  for (const item of page.items) {
+    if (matches.size >= 25) break;
+    if (matches.has(item.id)) continue;
+    const rec = await ctx.engine.objectManager.getJson<UserProfileData>(item.key);
+    const profile = rec?.envelope.data;
+    if (!profile) continue;
+    if (qLower.length > 0) {
+      const hay = `${profile.displayName} ${profile.username}`.toLowerCase();
+      if (!hay.includes(qLower)) continue;
+    }
+    addIfVisible(profile);
+  }
+
+  const users = Array.from(matches.values()).map((u) => ({
+    userId: u.userId,
+    displayName: u.displayName,
+    username: u.username,
+    bio: u.bio,
+    avatarObjectId: u.avatarObjectId,
+    followerCount: u.followerCount,
+    followingCount: u.followingCount,
+    privacy: u.privacy
+  }));
+
+  return jsonSuccess({ users }, ctx.requestId);
 }
 
 export async function handleGetUser(ctx: RequestContext): Promise<Response> {

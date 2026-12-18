@@ -197,8 +197,13 @@ export const createCommentSchema = z.object({
 });
 
 export const createStorySchema = z.object({
-  mediaObjectId: z.string().trim().min(4).max(128),
-  mediaKind: z.enum(["IMAGE", "VIDEO"]),
+  mediaObjectId: z
+    .string()
+    .trim()
+    .max(128)
+    .nullish()
+    .transform((v): string | undefined => (v && v.length > 0 ? v : undefined)),
+  mediaKind: z.enum(["IMAGE", "VIDEO", "TEXT"]),
   caption: z
     .string()
     .max(500)

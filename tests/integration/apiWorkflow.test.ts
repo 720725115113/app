@@ -200,6 +200,21 @@ describe("Super App API Integration Workflows", () => {
     expect(listB.status).toBe(200);
     expect(listB.json.data.messages[0].text).toBe("Hey Bob!");
 
+    const searchBob = await reqJson(app, env, "GET", "/v1/users/search?q=Bob", undefined, tokenA);
+    expect(searchBob.status).toBe(200);
+    expect(searchBob.json.data.users.some((u: any) => u.userId === userBId)).toBe(true);
+
+    const reactMsg = await reqJson(
+      app,
+      env,
+      "POST",
+      `/v1/chats/${chatId}/messages/${msgRes.json.data.messageId}/react`,
+      { emoji: "👍" },
+      tokenB
+    );
+    expect(reactMsg.status).toBe(200);
+    expect(reactMsg.json.data.reactions["👍"]).toContain(userBId);
+
     // 7. Follow + Social Post + Comments + Bookmark + Feed
     await reqJson(app, env, "POST", `/v1/users/${userAId}/follow`, {}, tokenB);
     const postRes = await reqJson(
@@ -297,6 +312,15 @@ describe("Super App API Integration Workflows", () => {
       tokenA
     );
     const storyId = storyRes.json.data.storyId as string;
+    const textStoryRes = await reqJson(
+      app,
+      env,
+      "POST",
+      "/v1/stories",
+      { mediaKind: "TEXT", caption: "Hello WhatsApp Status!" },
+      tokenA
+    );
+    expect(textStoryRes.status).toBe(201);
     await reqJson(app, env, "GET", `/v1/stories/${storyId}`, undefined, tokenB);
     await reqJson(app, env, "POST", `/v1/stories/${storyId}/reply`, { text: "Cool!" }, tokenB);
     const viewers = await reqJson(app, env, "GET", `/v1/stories/${storyId}/viewers`, undefined, tokenA);

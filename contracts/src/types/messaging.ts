@@ -55,6 +55,7 @@ export interface ChatMessageData {
   deletedForAllAt: string | null;
   status: MessageStatus;
   encryptedPayload?: string | null;
+  reactions?: Record<string, string[]>;
   createdAt: string;
 }
 

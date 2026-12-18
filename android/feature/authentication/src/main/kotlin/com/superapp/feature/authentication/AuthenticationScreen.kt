@@ -251,18 +251,18 @@ fun AuthenticationScreen(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = "Super App",
+                text = "WhatsApp",
                 style = MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.Bold,
-                color = Color.Black,
+                color = Color(0xFF008069),
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = when {
                     isResetMode -> "Reset Password with Recovery Code"
-                    isRegisterMode -> "Create Super App Account"
-                    else -> "Sign in to your account"
+                    isRegisterMode -> "Create Your Account"
+                    else -> "Sign in to continue"
                 },
                 style = MaterialTheme.typography.titleMedium,
                 color = Color.Black,

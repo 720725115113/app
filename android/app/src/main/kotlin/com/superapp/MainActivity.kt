@@ -64,41 +64,85 @@ private fun SuperAppNavHost(startDestination: String) {
             )
         }
         composable(SuperAppRoutes.HOME) {
-            HomeDashboardScreen(onNavigate = { route -> navController.navigate(route) })
+            HomeDashboardScreen(
+                onNavigate = { route -> navController.navigate(route) },
+                chatsTab = { searchQuery ->
+                    ChatListScreen(
+                        searchQuery = searchQuery,
+                        onOpenChat = { id -> navController.navigate(SuperAppRoutes.chatDetail(id)) },
+                        onOpenGroups = { navController.navigate(SuperAppRoutes.GROUPS) }
+                    )
+                },
+                updatesTab = { searchQuery ->
+                    StoriesScreen(searchQuery = searchQuery, embedded = true)
+                },
+                communitiesTab = { searchQuery ->
+                    GroupsScreen(
+                        searchQuery = searchQuery,
+                        embedded = true,
+                        onOpenChat = { id -> navController.navigate(SuperAppRoutes.chatDetail(id)) }
+                    )
+                },
+                callsTab = { searchQuery ->
+                    CallsScreen(searchQuery = searchQuery, embedded = true)
+                }
+            )
         }
         composable(SuperAppRoutes.CHAT_LIST) {
-            ChatListScreen(onOpenChat = { id -> navController.navigate(SuperAppRoutes.chatDetail(id)) })
+            ChatListScreen(
+                onOpenChat = { id -> navController.navigate(SuperAppRoutes.chatDetail(id)) },
+                onOpenGroups = { navController.navigate(SuperAppRoutes.GROUPS) }
+            )
         }
         composable(
             route = SuperAppRoutes.CHAT_DETAIL,
             arguments = listOf(navArgument("chatId") { type = NavType.StringType })
         ) { backStack ->
-            ChatDetailScreen(chatId = backStack.arguments?.getString("chatId").orEmpty())
+            ChatDetailScreen(
+                chatId = backStack.arguments?.getString("chatId").orEmpty(),
+                onBack = { navController.popBackStack() }
+            )
         }
-        composable(SuperAppRoutes.GROUPS) { GroupsScreen() }
+        composable(SuperAppRoutes.GROUPS) {
+            GroupsScreen(onOpenChat = { id -> navController.navigate(SuperAppRoutes.chatDetail(id)) })
+        }
         composable(SuperAppRoutes.VIDEO) { VideoPlayerScreen() }
         composable(SuperAppRoutes.MUSIC) { MusicPlayerScreen() }
         composable(SuperAppRoutes.CLOUD_DRIVE) {
-            CloudDriveScreen(onShareFile = { id -> navController.navigate(SuperAppRoutes.fileSharing(id)) })
+            CloudDriveScreen(
+                onShareFile = { id -> navController.navigate(SuperAppRoutes.fileSharing(id)) },
+                onBack = { navController.popBackStack() }
+            )
         }
         composable(
             route = SuperAppRoutes.FILE_SHARING,
             arguments = listOf(navArgument("mediaId") { type = NavType.StringType })
         ) { backStack ->
-            FileSharingScreen(mediaId = backStack.arguments?.getString("mediaId").orEmpty())
+            FileSharingScreen(
+                mediaId = backStack.arguments?.getString("mediaId").orEmpty(),
+                onBack = { navController.popBackStack() }
+            )
         }
         composable(SuperAppRoutes.SOCIAL_FEED) { SocialFeedScreen() }
         composable(SuperAppRoutes.STORIES) { StoriesScreen() }
         composable(SuperAppRoutes.CALLS) { CallsScreen() }
-        composable(SuperAppRoutes.NOTIFICATIONS) { NotificationsScreen() }
-        composable(SuperAppRoutes.PROFILE) { ProfileScreen() }
+        composable(SuperAppRoutes.NOTIFICATIONS) {
+            NotificationsScreen(onBack = { navController.popBackStack() })
+        }
+        composable(SuperAppRoutes.PROFILE) {
+            ProfileScreen(onBack = { navController.popBackStack() })
+        }
         composable(SuperAppRoutes.SETTINGS) {
             SettingsScreen(
                 onLoggedOut = {
                     navController.navigate(SuperAppRoutes.AUTH) {
                         popUpTo(0) { inclusive = true }
                     }
-                }
+                },
+                onBack = { navController.popBackStack() },
+                onOpenProfile = { navController.navigate(SuperAppRoutes.PROFILE) },
+                onOpenMedia = { navController.navigate(SuperAppRoutes.CLOUD_DRIVE) },
+                onOpenNotifications = { navController.navigate(SuperAppRoutes.NOTIFICATIONS) }
             )
         }
     }

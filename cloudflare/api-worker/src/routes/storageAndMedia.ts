@@ -168,7 +168,7 @@ export async function handleUploadComplete(ctx: RequestContext): Promise<Respons
     actorId: null,
     type: "UPLOAD_COMPLETE",
     title: "Upload complete",
-    body: `${meta.fileName} stored in ${meta.accountId}/${meta.bucketName}`,
+    body: `${meta.fileName} is ready`,
     entityId: meta.objectId,
     entityType: "MEDIA"
   });

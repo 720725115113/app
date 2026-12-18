@@ -322,12 +322,18 @@ export async function handleUnfollowUser(ctx: RequestContext): Promise<Response>
 export async function handleCreateStory(ctx: RequestContext): Promise<Response> {
   const { userId } = await requireAuth(ctx);
   const body = await parseJsonBody(ctx.request, createStorySchema);
+  if (body.mediaKind !== "TEXT" && !body.mediaObjectId) {
+    throw new HttpError(400, "MEDIA_REQUIRED", "mediaObjectId is required for image or video status");
+  }
+  if (body.mediaKind === "TEXT" && (!body.caption || body.caption.trim().length === 0)) {
+    throw new HttpError(400, "CAPTION_REQUIRED", "Text status requires caption text");
+  }
   const storyId = generateId("sty");
   const now = new Date();
   const story: StoryData = {
     storyId,
     authorId: userId,
-    mediaObjectId: body.mediaObjectId,
+    mediaObjectId: body.mediaObjectId ?? `text_${storyId}`,
     mediaKind: body.mediaKind,
     caption: body.caption ?? null,
     visibility: body.visibility ?? "FOLLOWERS",
