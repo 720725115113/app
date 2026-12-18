@@ -1,0 +1,24 @@
+name: Security Scan
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+  schedule:
+    - cron: "0 3 * * 1"
+
+jobs:
+  audit-and-secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check for accidental R2 credentials in Android or Git
+        run: |
+          if grep -rnE "R2_[0-9]+_SECRET_ACCESS_KEY\s*=\s*['\"][A-Za-z0-9+/=]{16,}" android/ cloudflare/; then
+            echo "Hardcoded R2 secret detected!"
+            exit 1
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: npm audit --audit-level=high || true

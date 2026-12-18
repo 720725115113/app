@@ -1,0 +1,38 @@
+name = "super-app-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-18"
+
+[vars]
+APP_ENV = "development"
+MAX_BUCKET_GB = "9"
+ACCESS_TOKEN_TTL_SECONDS = "900"
+REFRESH_TOKEN_TTL_SECONDS = "2592000"
+PUBLIC_API_BASE_URL = "https://api.yourdomain.com"
+
+[observability]
+enabled = true
+
+[triggers]
+crons = ["0 * * * *"]
+
+[env.staging]
+name = "super-app-api-staging"
+[env.staging.vars]
+APP_ENV = "staging"
+MAX_BUCKET_GB = "9"
+PUBLIC_API_BASE_URL = "https://staging-api.yourdomain.com"
+
+[env.production]
+name = "super-app-api-production"
+[env.production.vars]
+APP_ENV = "production"
+MAX_BUCKET_GB = "9"
+PUBLIC_API_BASE_URL = "https://api.yourdomain.com"
+
+# Secrets must be configured via `wrangler secret put` (never committed):
+# - JWT_SECRET
+# - R2_1_ACCOUNT_ID, R2_1_BUCKET_NAME, R2_1_ACCESS_KEY_ID, R2_1_SECRET_ACCESS_KEY
+# - R2_2_ACCOUNT_ID, R2_2_BUCKET_NAME, R2_2_ACCESS_KEY_ID, R2_2_SECRET_ACCESS_KEY
+# - ... R2_N_*
+# - TURN_SERVER_URL, TURN_USERNAME, TURN_CREDENTIAL
+# - FCM_SERVICE_ACCOUNT_JSON (optional external integration)

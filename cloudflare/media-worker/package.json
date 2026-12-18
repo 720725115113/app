@@ -1,0 +1,19 @@
+{
+  "name": "@superapp/media-worker",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@superapp/contracts": "*",
+    "@superapp/storage-engine": "*",
+    "@superapp/api-worker": "*"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250101.0",
+    "typescript": "^5.7.2"
+  }
+}

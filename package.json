@@ -1,0 +1,37 @@
+{
+  "name": "super-app-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Database-Free Android Super App powered by Cloudflare Workers and Multi-Account R2 JSON + Media Storage Engine",
+  "workspaces": [
+    "contracts",
+    "cloudflare/storage-engine",
+    "cloudflare/api-worker",
+    "cloudflare/auth-worker",
+    "cloudflare/realtime-worker",
+    "cloudflare/media-worker",
+    "scripts"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "test": "vitest run",
+    "test:storage": "vitest run cloudflare/storage-engine/src/tests",
+    "test:integration": "vitest run tests/integration",
+    "test:security": "vitest run tests/security",
+    "lint": "tsc --noEmit -p tsconfig.base.json",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "verify:storage": "tsx scripts/verify-storage.ts",
+    "reconcile:storage": "tsx scripts/reconcile-storage.ts",
+    "backup:storage": "tsx scripts/backup.ts",
+    "restore:storage": "tsx scripts/restore.ts"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250101.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# TypeScript & Build
+dist/
+build/
+out/
+*.tsbuildinfo
+
+# Cloudflare & Wrangler
+.wrangler/
+.dev.vars
+.env
+.env.*
+!.env.example
+!infrastructure/secrets/*.example*
+
+# Android & Gradle
+android/.gradle/
+android/local.properties
+android/**/build/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.jks
+*.keystore
+!android/gradle/wrapper/gradle-wrapper.jar
+
+# IDE & OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+coverage/
+logs/
+*.log
