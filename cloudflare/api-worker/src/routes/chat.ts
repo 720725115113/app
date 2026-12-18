@@ -16,6 +16,7 @@ import { jsonSuccess } from "../middleware/response.js";
 import { parseJsonBody } from "../middleware/validation.js";
 import { createNotification } from "../services/notificationHelper.js";
 import { HttpError, type RequestContext } from "../types.js";
+import { broadcastToUsers } from "./realtime.js";
 
 const addMemberSchema = z.object({
   userId: z.string().min(4),
@@ -208,6 +209,12 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     createdAt: now
   });
 
+  broadcastToUsers(updatedConv!.envelope.data.participantIds, {
+    type: "message.created",
+    conversationId: chatId,
+    message: msg
+  });
+
   for (const participantId of updatedConv!.envelope.data.participantIds) {
     if (participantId === userId) continue;
     await createNotification(ctx.engine, {
@@ -243,6 +250,15 @@ export async function handleEditMessage(ctx: RequestContext): Promise<Response> 
     text: body.text,
     editedAt: new Date().toISOString()
   }));
+  const { conversation } = await assertParticipant(ctx, chatId, userId);
+  broadcastToUsers(conversation.participantIds, {
+    type: "message.updated",
+    conversationId: chatId,
+    messageId,
+    text: updated!.envelope.data.text,
+    editedAt: updated!.envelope.data.editedAt,
+    deletedForAllAt: updated!.envelope.data.deletedForAllAt
+  });
   return jsonSuccess(updated!.envelope.data, ctx.requestId);
 }
 
@@ -270,6 +286,15 @@ export async function handleDeleteMessage(ctx: RequestContext): Promise<Response
     encryptedPayload: null,
     deletedForAllAt: new Date().toISOString()
   }));
+  const { conversation } = await assertParticipant(ctx, chatId, userId);
+  broadcastToUsers(conversation.participantIds, {
+    type: "message.updated",
+    conversationId: chatId,
+    messageId,
+    text: null,
+    editedAt: updated!.envelope.data.editedAt,
+    deletedForAllAt: updated!.envelope.data.deletedForAllAt
+  });
   return jsonSuccess(updated!.envelope.data, ctx.requestId);
 }
 
@@ -325,6 +350,15 @@ export async function handleMessageReceipt(ctx: RequestContext): Promise<Respons
     readAt: body.status === "READ" ? now : existing?.envelope.data.readAt ?? null
   };
   await ctx.engine.objectManager.putJson(rKey, `${body.messageId}:${userId}`, receipt);
+  const { conversation } = await assertParticipant(ctx, chatId, userId);
+  broadcastToUsers(conversation.participantIds, {
+    type: "message.receipt",
+    conversationId: chatId,
+    messageId: body.messageId,
+    userId,
+    status: body.status,
+    timestamp: now
+  });
   return jsonSuccess(receipt, ctx.requestId);
 }
 

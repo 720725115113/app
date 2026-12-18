@@ -32,6 +32,12 @@ function removeSocket(userId: string, ws: WebSocket): void {
   if (set.size === 0) activeSockets.delete(userId);
 }
 
+export function broadcastToUsers(userIds: string[], event: RealtimeWsEvent): void {
+  for (const userId of userIds) {
+    broadcastToUser(userId, event);
+  }
+}
+
 function broadcastToUser(userId: string, event: RealtimeWsEvent): void {
   const set = activeSockets.get(userId);
   if (!set) return;
@@ -73,6 +79,11 @@ export async function handleRealtimeWebSocket(ctx: RequestContext): Promise<Resp
       const msg = JSON.parse(String(evt.data)) as Record<string, unknown>;
       const kind = msg.type;
 
+      if (kind === "ping") {
+        server.send(JSON.stringify({ type: "pong" }));
+        return;
+      }
+
       if (kind === "chat.send") {
         const conversationId = String(msg.conversationId ?? "");
         const convKey = ObjectManager.buildKey("messaging", "conversations", `${conversationId}.json`);
@@ -105,7 +116,8 @@ export async function handleRealtimeWebSocket(ctx: RequestContext): Promise<Resp
             typeof msg.attachmentObjectId === "string" ? msg.attachmentObjectId : null,
           replyToMessageId:
             typeof msg.replyToMessageId === "string" ? msg.replyToMessageId : null,
-          forwardedFromMessageId: null,
+          forwardedFromMessageId:
+            typeof msg.forwardedFromMessageId === "string" ? msg.forwardedFromMessageId : null,
           editedAt: null,
           deletedForAllAt: null,
           status: "STORED",

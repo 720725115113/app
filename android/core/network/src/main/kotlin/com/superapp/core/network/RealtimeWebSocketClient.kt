@@ -1,10 +1,17 @@
 package com.superapp.core.network
 
 import com.superapp.core.security.EncryptedSessionStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
@@ -33,7 +40,11 @@ class RealtimeWebSocketClient @Inject constructor(
     private val sessionStore: EncryptedSessionStore,
     private val json: Json
 ) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var webSocket: WebSocket? = null
+    private var heartbeatJob: Job? = null
+    private var lastBaseUrl: String = BuildConfig.API_BASE_URL.replace("https://", "wss://")
+
     private val _incomingEvents = MutableSharedFlow<String>(extraBufferCapacity = 64)
     val incomingEvents: SharedFlow<String> = _incomingEvents
 
@@ -44,6 +55,7 @@ class RealtimeWebSocketClient @Inject constructor(
     val isConnected: StateFlow<Boolean> = _isConnected
 
     fun connect(realtimeBaseUrl: String = BuildConfig.API_BASE_URL.replace("https://", "wss://")) {
+        lastBaseUrl = realtimeBaseUrl
         if (_isConnected.value && webSocket != null) return
         val token = sessionStore.getAccessToken() ?: return
         val req = Request.Builder()
@@ -54,6 +66,7 @@ class RealtimeWebSocketClient @Inject constructor(
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     _isConnected.value = true
+                    startHeartbeat()
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
@@ -74,13 +87,31 @@ class RealtimeWebSocketClient @Inject constructor(
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                     _isConnected.value = false
+                    heartbeatJob?.cancel()
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     _isConnected.value = false
+                    heartbeatJob?.cancel()
+                    scope.launch {
+                        delay(3000)
+                        if (sessionStore.getAccessToken() != null && !_isConnected.value) {
+                            connect(lastBaseUrl)
+                        }
+                    }
                 }
             }
         )
+    }
+
+    private fun startHeartbeat() {
+        heartbeatJob?.cancel()
+        heartbeatJob = scope.launch {
+            while (isActive && _isConnected.value) {
+                delay(20_000)
+                sendJson("""{"type":"ping"}""")
+            }
+        }
     }
 
     fun sendTyping(conversationId: String, isTyping: Boolean): Boolean {
@@ -113,6 +144,7 @@ class RealtimeWebSocketClient @Inject constructor(
     fun sendJson(payload: String): Boolean = webSocket?.send(payload) ?: false
 
     fun disconnect() {
+        heartbeatJob?.cancel()
         webSocket?.close(1000, "Client closed")
         webSocket = null
         _isConnected.value = false

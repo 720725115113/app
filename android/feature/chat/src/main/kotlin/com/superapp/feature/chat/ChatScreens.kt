@@ -38,12 +38,13 @@ import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -64,6 +65,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -74,6 +76,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -83,9 +86,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import coil.compose.AsyncImage
 import com.superapp.core.common.AppResult
 import com.superapp.core.designsystem.WhatsAppColors
 import com.superapp.core.filemanager.R2UploadCoordinator
@@ -110,6 +120,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+
+data class InAppMediaViewerState(
+    val title: String,
+    val contentType: String,
+    val url: String
+)
 
 @HiltViewModel
 class ChatViewModel @Inject constructor(
@@ -144,25 +160,35 @@ class ChatViewModel @Inject constructor(
     private val _bannerMessage = MutableStateFlow<String?>(null)
     val bannerMessage: StateFlow<String?> = _bannerMessage
 
+    private val _mediaUrls = MutableStateFlow<Map<String, String>>(emptyMap())
+    val mediaUrls: StateFlow<Map<String, String>> = _mediaUrls
+
+    val wsConnected: StateFlow<Boolean> = realtimeClient.isConnected
+
     private var activeChatId: String? = null
+    private var activeSearchFilter: String? = null
 
     init {
+        realtimeClient.connect()
         viewModelScope.launch {
             realtimeClient.parsedEvents.collect { evt ->
                 val convId = evt.conversationId
-                if (evt.type == "message.created" && convId != null) {
-                    if (convId == activeChatId) {
-                        loadMessages(convId)
+                when {
+                    (evt.type == "message.created" || evt.type == "message.updated" || evt.type == "message.receipt") && convId != null -> {
+                        if (convId == activeChatId && activeSearchFilter.isNullOrBlank()) {
+                            loadMessages(convId)
+                        }
+                        loadChats()
                     }
-                    loadChats()
-                } else if (evt.type == "typing" && convId == activeChatId) {
-                    val who = evt.userId
-                    if (who != null && who != currentUserId) {
-                        val name = _contacts.value[who]?.displayName ?: "Typing"
-                        _typingLabel.value = if (evt.isTyping) "$name is typing..." else null
-                        if (evt.isTyping) {
-                            delay(3000)
-                            _typingLabel.value = null
+                    evt.type == "typing" && convId == activeChatId -> {
+                        val who = evt.userId
+                        if (who != null && who != currentUserId) {
+                            val name = _contacts.value[who]?.displayName ?: "Typing"
+                            _typingLabel.value = if (evt.isTyping) "$name is typing..." else null
+                            if (evt.isTyping) {
+                                delay(3000)
+                                _typingLabel.value = null
+                            }
                         }
                     }
                 }
@@ -170,14 +196,19 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    fun ensureConnected() {
+        realtimeClient.connect()
+    }
+
     fun loadChats() {
+        realtimeClient.connect()
         viewModelScope.launch {
             runCatching { api.listChats() }.onSuccess { res ->
                 _chats.value = res.data?.chats ?: emptyList()
             }
             runCatching { api.searchUsers("") }.onSuccess { res ->
                 val list = res.data?.users ?: emptyList()
-                _contacts.value = list.associateBy { it.userId }
+                _contacts.value = _contacts.value + list.associateBy { it.userId }
                 if (_searchResults.value.isEmpty()) {
                     _searchResults.value = list
                 }
@@ -239,10 +270,16 @@ class ChatViewModel @Inject constructor(
     }
 
     fun loadMessages(chatId: String, query: String? = null) {
+        activeSearchFilter = query?.ifBlank { null }
         viewModelScope.launch {
-            runCatching { api.listMessages(chatId, query?.ifBlank { null }) }.onSuccess { res ->
+            runCatching { api.listMessages(chatId, activeSearchFilter) }.onSuccess { res ->
                 val sorted = (res.data?.messages ?: emptyList()).sortedBy { it.sequence }
-                _messages.value = sorted
+                val pending = _messages.value.filter { it.status == "SENDING" }
+                _messages.value = sorted + pending
+                sorted.filter { it.contentType == "IMAGE" && it.attachmentObjectId != null }
+                    .forEach { msg ->
+                        msg.attachmentObjectId?.let { ensureMediaUrl(it) }
+                    }
                 val latestIncoming = sorted.lastOrNull { it.senderId != currentUserId }
                 if (latestIncoming != null) {
                     runCatching {
@@ -256,6 +293,18 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    private fun ensureMediaUrl(objectId: String) {
+        if (_mediaUrls.value.containsKey(objectId)) return
+        viewModelScope.launch {
+            runCatching { api.getDownloadAuthorization(objectId) }.onSuccess { res ->
+                val url = res.data?.downloadUrl
+                if (!url.isNullOrBlank()) {
+                    _mediaUrls.value = _mediaUrls.value + (objectId to url)
+                }
+            }
+        }
+    }
+
     fun notifyTyping(chatId: String, typing: Boolean) {
         realtimeClient.sendTyping(chatId, typing)
     }
@@ -263,6 +312,21 @@ class ChatViewModel @Inject constructor(
     fun sendText(chatId: String, text: String, replyToMessageId: String? = null) {
         val clean = text.trim()
         if (clean.isBlank()) return
+        val tempId = "local_${System.currentTimeMillis()}"
+        val nextSeq = (_messages.value.maxOfOrNull { it.sequence } ?: 0) + 1
+        val optimistic = ChatMessageDto(
+            messageId = tempId,
+            conversationId = chatId,
+            sequence = nextSeq,
+            senderId = currentUserId,
+            contentType = "TEXT",
+            text = clean,
+            replyToMessageId = replyToMessageId,
+            status = "SENDING",
+            createdAt = "Now"
+        )
+        _messages.value = _messages.value + optimistic
+
         viewModelScope.launch {
             runCatching {
                 api.sendMessage(
@@ -273,9 +337,13 @@ class ChatViewModel @Inject constructor(
                         replyToMessageId = replyToMessageId
                     )
                 )
-            }.onSuccess {
+            }.onSuccess { res ->
+                val saved = res.data
+                _messages.value = _messages.value.filterNot { it.messageId == tempId } +
+                    listOfNotNull(saved)
                 loadMessages(chatId)
             }.onFailure {
+                _messages.value = _messages.value.filterNot { it.messageId == tempId }
                 _bannerMessage.value = extractApiErrorMessage(it, "Failed to send message")
             }
         }
@@ -414,12 +482,34 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    fun openAttachment(objectId: String, onUrl: (String) -> Unit) {
+    fun resolveMediaForInAppViewer(
+        objectId: String,
+        contentType: String,
+        onReady: (String) -> Unit
+    ) {
+        val cached = _mediaUrls.value[objectId]
+        if (!cached.isNullOrBlank() && contentType == "IMAGE") {
+            onReady(cached)
+            return
+        }
         viewModelScope.launch {
+            if (contentType == "VIDEO" || contentType == "AUDIO") {
+                runCatching { api.getStreamAuthorization(objectId) }.onSuccess { res ->
+                    val url = res.data?.hlsMasterUrl ?: res.data?.directUrl
+                    if (!url.isNullOrBlank()) {
+                        onReady(url)
+                        return@launch
+                    }
+                }
+            }
             runCatching { api.getDownloadAuthorization(objectId) }.onSuccess { res ->
-                res.data?.downloadUrl?.let(onUrl)
+                val url = res.data?.downloadUrl
+                if (!url.isNullOrBlank()) {
+                    _mediaUrls.value = _mediaUrls.value + (objectId to url)
+                    onReady(url)
+                }
             }.onFailure {
-                _bannerMessage.value = extractApiErrorMessage(it, "Could not open attachment")
+                _bannerMessage.value = extractApiErrorMessage(it, "Could not load media")
             }
         }
     }
@@ -456,11 +546,17 @@ fun ChatListScreen(
     val searchResults by viewModel.searchResults.collectAsState()
     val banner by viewModel.bannerMessage.collectAsState()
 
-    var filterIndex by remember { mutableStateOf(0) } // 0=All, 1=Groups, 2=Direct
+    var filterIndex by remember { mutableStateOf(0) }
     var showNewChatDialog by remember { mutableStateOf(false) }
     var contactQuery by remember { mutableStateOf("") }
 
-    LaunchedEffect(Unit) { viewModel.loadChats() }
+    LaunchedEffect(Unit) {
+        viewModel.ensureConnected()
+        while (true) {
+            viewModel.loadChats()
+            delay(4000)
+        }
+    }
 
     val filteredChats = remember(chats, contacts, searchQuery, filterIndex) {
         chats.filter { chat ->
@@ -477,7 +573,6 @@ fun ChatListScreen(
 
     Box(modifier = Modifier.fillMaxSize().background(WhatsAppColors.SurfaceWhite)) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // WhatsApp filter pills
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -541,7 +636,7 @@ fun ChatListScreen(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        "Tap the green message button below to start a chat with any user.",
+                        "Tap the green message button below to start a live chat.",
                         color = WhatsAppColors.TextSecondary,
                         style = MaterialTheme.typography.bodyMedium
                     )
@@ -765,6 +860,8 @@ fun ChatDetailScreen(
     val typingLabel by viewModel.typingLabel.collectAsState()
     val isUploading by viewModel.isUploading.collectAsState()
     val banner by viewModel.bannerMessage.collectAsState()
+    val mediaUrls by viewModel.mediaUrls.collectAsState()
+    val wsConnected by viewModel.wsConnected.collectAsState()
 
     var draft by remember { mutableStateOf("") }
     var replyingTo by remember { mutableStateOf<ChatMessageDto?>(null) }
@@ -776,9 +873,9 @@ fun ChatDetailScreen(
     var searchQuery by remember { mutableStateOf("") }
     var showMenu by remember { mutableStateOf(false) }
     var showAttachDialog by remember { mutableStateOf(false) }
-    var pendingMime by remember { mutableStateOf("*/*") }
     var pendingContentType by remember { mutableStateOf("DOCUMENT") }
     var pendingCategory by remember { mutableStateOf("document") }
+    var inAppMedia by remember { mutableStateOf<InAppMediaViewerState?>(null) }
 
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -804,6 +901,12 @@ fun ChatDetailScreen(
     LaunchedEffect(chatId) {
         viewModel.loadChats()
         viewModel.openChat(chatId)
+        while (true) {
+            delay(2000)
+            if (searchQuery.isBlank()) {
+                viewModel.loadMessages(chatId)
+            }
+        }
     }
 
     LaunchedEffect(messages.size) {
@@ -896,7 +999,7 @@ fun ChatDetailScreen(
                                         text = typingLabel ?: if (activeChat?.type == "GROUP") {
                                             "${activeChat?.participantIds?.size ?: 0} members"
                                         } else {
-                                            "online"
+                                            if (wsConnected) "online" else "live sync active"
                                         },
                                         color = if (typingLabel != null) WhatsAppColors.GreenSoft else Color(0xFFE0F2F1),
                                         fontSize = 12.sp
@@ -1097,32 +1200,77 @@ fun ChatDetailScreen(
                                         fontSize = 14.sp
                                     )
                                 } else {
-                                    if (msg.attachmentObjectId != null) {
-                                        val attachTag = when (msg.contentType) {
-                                            "IMAGE" -> "Photo"
-                                            "VIDEO" -> "Video"
-                                            "AUDIO" -> "Audio"
-                                            else -> "Document"
-                                        }
-                                        Surface(
-                                            color = Color(0x18008069),
-                                            shape = RoundedCornerShape(8.dp),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(bottom = 4.dp)
-                                                .clickable {
-                                                    viewModel.openAttachment(msg.attachmentObjectId!!) { url ->
-                                                        runCatching { uriHandler.openUri(url) }
+                                    val objId = msg.attachmentObjectId
+                                    if (objId != null) {
+                                        val resolvedUrl = mediaUrls[objId]
+                                        if (msg.contentType == "IMAGE" && resolvedUrl != null) {
+                                            AsyncImage(
+                                                model = resolvedUrl,
+                                                contentDescription = msg.text ?: "Photo",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(180.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable {
+                                                        inAppMedia = InAppMediaViewerState(
+                                                            title = msg.text ?: "Photo",
+                                                            contentType = "IMAGE",
+                                                            url = resolvedUrl
+                                                        )
                                                     }
-                                                }
-                                        ) {
-                                            Text(
-                                                text = "[$attachTag] Tap to open",
-                                                color = WhatsAppColors.TealDark,
-                                                fontWeight = FontWeight.SemiBold,
-                                                fontSize = 13.sp,
-                                                modifier = Modifier.padding(8.dp)
                                             )
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                        } else {
+                                            val attachLabel = when (msg.contentType) {
+                                                "IMAGE" -> "View Photo"
+                                                "VIDEO" -> "Play Video"
+                                                "AUDIO" -> "Play Audio"
+                                                else -> "Open Document"
+                                            }
+                                            Surface(
+                                                color = Color(0x18008069),
+                                                shape = RoundedCornerShape(8.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(bottom = 4.dp)
+                                                    .clickable {
+                                                        viewModel.resolveMediaForInAppViewer(
+                                                            objId,
+                                                            msg.contentType
+                                                        ) { url ->
+                                                            if (msg.contentType == "DOCUMENT") {
+                                                                runCatching { uriHandler.openUri(url) }
+                                                            } else {
+                                                                inAppMedia = InAppMediaViewerState(
+                                                                    title = msg.text ?: attachLabel,
+                                                                    contentType = msg.contentType,
+                                                                    url = url
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    if (msg.contentType == "VIDEO" || msg.contentType == "AUDIO") {
+                                                        Icon(
+                                                            Icons.Default.PlayArrow,
+                                                            contentDescription = null,
+                                                            tint = WhatsAppColors.TealDark
+                                                        )
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                    }
+                                                    Text(
+                                                        text = attachLabel,
+                                                        color = WhatsAppColors.TealDark,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        fontSize = 13.sp
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                     if (!msg.text.isNullOrBlank()) {
@@ -1144,7 +1292,7 @@ fun ChatDetailScreen(
                                         Text("Edited", color = WhatsAppColors.TextSecondary, fontSize = 10.sp)
                                     }
                                     Text(
-                                        text = msg.createdAt.substringAfter("T").take(5),
+                                        text = if (msg.createdAt == "Now") "Now" else msg.createdAt.substringAfter("T").take(5),
                                         color = WhatsAppColors.TextSecondary,
                                         fontSize = 11.sp
                                     )
@@ -1286,6 +1434,13 @@ fun ChatDetailScreen(
         }
     }
 
+    inAppMedia?.let { viewer ->
+        InAppMediaViewerDialog(
+            viewer = viewer,
+            onDismiss = { inAppMedia = null }
+        )
+    }
+
     if (showAttachDialog) {
         AlertDialog(
             onDismissRequest = { showAttachDialog = false },
@@ -1296,7 +1451,6 @@ fun ChatDetailScreen(
                     Button(
                         onClick = {
                             showAttachDialog = false
-                            pendingMime = "image/*"
                             pendingContentType = "IMAGE"
                             pendingCategory = "image"
                             filePicker.launch("image/*")
@@ -1307,7 +1461,6 @@ fun ChatDetailScreen(
                     Button(
                         onClick = {
                             showAttachDialog = false
-                            pendingMime = "video/*"
                             pendingContentType = "VIDEO"
                             pendingCategory = "video"
                             filePicker.launch("video/*")
@@ -1318,7 +1471,6 @@ fun ChatDetailScreen(
                     Button(
                         onClick = {
                             showAttachDialog = false
-                            pendingMime = "audio/*"
                             pendingContentType = "AUDIO"
                             pendingCategory = "music"
                             filePicker.launch("audio/*")
@@ -1329,7 +1481,6 @@ fun ChatDetailScreen(
                     Button(
                         onClick = {
                             showAttachDialog = false
-                            pendingMime = "*/*"
                             pendingContentType = "DOCUMENT"
                             pendingCategory = "document"
                             filePicker.launch("*/*")
@@ -1492,5 +1643,76 @@ fun ChatDetailScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun InAppMediaViewerDialog(
+    viewer: InAppMediaViewerState,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            color = Color.Black,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Close", tint = Color.White)
+                    }
+                    Text(
+                        text = viewer.title,
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (viewer.contentType == "IMAGE") {
+                        AsyncImage(
+                            model = viewer.url,
+                            contentDescription = viewer.title,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        val exoPlayer = remember(viewer.url) {
+                            ExoPlayer.Builder(context).build().apply {
+                                setMediaItem(MediaItem.fromUri(viewer.url))
+                                prepare()
+                                playWhenReady = true
+                            }
+                        }
+                        DisposableEffect(exoPlayer) {
+                            onDispose { exoPlayer.release() }
+                        }
+                        AndroidView(
+                            factory = { ctx ->
+                                PlayerView(ctx).apply {
+                                    player = exoPlayer
+                                    useController = true
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+            }
+        }
     }
 }
