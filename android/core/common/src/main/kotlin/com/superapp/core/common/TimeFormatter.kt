@@ -55,4 +55,11 @@ object TimeFormatter {
         val instant = runCatching { Instant.parse(iso) }.getOrNull() ?: return iso
         return instant.atZone(ZoneId.systemDefault()).format(dateTime12hFormatter)
     }
+
+    fun formatStatusTimeFromExpiry(expiresAt: String?): String {
+        if (expiresAt.isNullOrBlank()) return ""
+        val instant = runCatching { Instant.parse(expiresAt) }.getOrNull() ?: return ""
+        val postedInstant = instant.minusSeconds(86_400L)
+        return formatStatusTime(postedInstant.toString())
+    }
 }

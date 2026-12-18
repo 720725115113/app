@@ -566,9 +566,8 @@ class ChatViewModel @Inject constructor(
             runCatching { api.searchUsers(trimmedQuery) }.onSuccess { res ->
                 val users = res.data?.users ?: emptyList()
                 val match = users.firstOrNull {
-                    it.email.equals(trimmedQuery, ignoreCase = true) ||
-                        it.phone.equals(trimmedQuery, ignoreCase = true) ||
-                        it.username.equals(trimmedQuery, ignoreCase = true)
+                    it.username.equals(trimmedQuery, ignoreCase = true) ||
+                        it.displayName.equals(trimmedQuery, ignoreCase = true)
                 } ?: users.firstOrNull()
                 if (match == null) {
                     _bannerMessage.value = "No registered user found for \"$trimmedQuery\""

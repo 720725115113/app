@@ -343,15 +343,15 @@ fun StoriesScreen(
         }
     }
     val myStories = remember(filtered) {
-        filtered.filter { it.authorId == viewModel.currentUserId }.sortedBy { it.createdAt }
+        filtered.filter { it.authorId == viewModel.currentUserId }.sortedBy { it.expiresAt }
     }
     val groupedOtherReels = remember(filtered) {
         filtered
             .filter { it.authorId != viewModel.currentUserId }
             .groupBy { it.authorId }
             .values
-            .map { list -> list.sortedBy { it.createdAt } }
-            .sortedByDescending { reel -> reel.maxOfOrNull { it.createdAt } ?: "" }
+            .map { list -> list.sortedBy { it.expiresAt } }
+            .sortedByDescending { reel -> reel.maxOfOrNull { it.expiresAt } ?: "" }
     }
 
     val content: @Composable (Modifier) -> Unit = { mod ->
@@ -438,7 +438,7 @@ fun StoriesScreen(
                                 val latestMy = myStories.lastOrNull()
                                 Text(
                                     text = if (latestMy != null) {
-                                        val timeLabel = TimeFormatter.formatStatusTime(latestMy.createdAt)
+                                        val timeLabel = TimeFormatter.formatStatusTimeFromExpiry(latestMy.expiresAt)
                                         if (myStories.size > 1) "${myStories.size} updates · $timeLabel" else timeLabel
                                     } else {
                                         "Tap to add status update"
@@ -483,7 +483,7 @@ fun StoriesScreen(
                             val author = remember(latest.authorId, users, savedContacts) {
                                 viewModel.resolveAuthorName(latest.authorId)
                             }
-                            val timeLabel = TimeFormatter.formatStatusTime(latest.createdAt)
+                            val timeLabel = TimeFormatter.formatStatusTimeFromExpiry(latest.expiresAt)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -881,7 +881,7 @@ fun StoriesScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(author, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                             Text(
-                                text = TimeFormatter.formatStatusTime(story.createdAt),
+                                text = TimeFormatter.formatStatusTimeFromExpiry(story.expiresAt),
                                 color = Color(0xFFCBD5E1),
                                 fontSize = 12.sp
                             )
@@ -921,7 +921,7 @@ fun StoriesScreen(
                                 CircularProgressIndicator(color = WhatsAppColors.Green)
                             }
                             story.mediaKind == "VIDEO" && !activeMediaUrl.isNullOrBlank() -> {
-                                val player = remember(activeMediaUrl) {
+                                val player = remember(story.storyId, activeMediaUrl) {
                                     ExoPlayer.Builder(context).build().apply {
                                         setMediaItem(MediaItem.fromUri(activeMediaUrl!!))
                                         prepare()
@@ -940,7 +940,7 @@ fun StoriesScreen(
                                         delay(100L)
                                     }
                                 }
-                                DisposableEffect(player) {
+                                DisposableEffect(story.storyId, player) {
                                     val listener = object : Player.Listener {
                                         override fun onPlaybackStateChanged(playbackState: Int) {
                                             if (playbackState == Player.STATE_ENDED) {
