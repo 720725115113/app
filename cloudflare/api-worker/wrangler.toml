@@ -15,6 +15,10 @@ enabled = true
 [triggers]
 crons = ["0 * * * *"]
 
+[[r2_buckets]]
+binding = "R2_PRIMARY"
+bucket_name = "app1"
+
 [env.staging]
 name = "super-app-api-staging"
 [env.staging.vars]
@@ -22,12 +26,20 @@ APP_ENV = "staging"
 MAX_BUCKET_GB = "9"
 PUBLIC_API_BASE_URL = "https://super-app-api-staging.luminacloud3.workers.dev"
 
+[[env.staging.r2_buckets]]
+binding = "R2_PRIMARY"
+bucket_name = "app1"
+
 [env.production]
 name = "super-app-api-production"
 [env.production.vars]
 APP_ENV = "production"
 MAX_BUCKET_GB = "9"
 PUBLIC_API_BASE_URL = "https://app.luminacloud3.workers.dev"
+
+[[env.production.r2_buckets]]
+binding = "R2_PRIMARY"
+bucket_name = "app1"
 
 # Secrets must be configured via `wrangler secret put` (never committed):
 # - JWT_SECRET
