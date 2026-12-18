@@ -101,6 +101,8 @@ export interface StorageObjectMetadataData {
   trashedAt: string | null;
   shareToken: string | null;
   isPublic: boolean;
+  allowedUserIds?: string[];
+  sharedInStory?: boolean;
 }
 
 export interface UploadInitRequest {

@@ -16,6 +16,8 @@ import { jsonSuccess } from "../middleware/response.js";
 import { parseJsonBody } from "../middleware/validation.js";
 import { createNotification } from "../services/notificationHelper.js";
 import { HttpError, type RequestContext } from "../types.js";
+import { UploadManager } from "@superapp/storage-engine";
+import type { StorageObjectMetadataData } from "@superapp/contracts";
 import { broadcastToUsers } from "./realtime.js";
 
 const addMemberSchema = z.object({
@@ -208,6 +210,18 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     key: mKey,
     createdAt: now
   });
+
+  if (body.attachmentObjectId) {
+    const metaKey = UploadManager.metadataKey(body.attachmentObjectId);
+    const metaRec = await ctx.engine.objectManager.getJson<StorageObjectMetadataData>(metaKey);
+    if (metaRec && metaRec.envelope.data.ownerId === userId) {
+      const participants = updatedConv!.envelope.data.participantIds;
+      await ctx.engine.objectManager.updateJsonCas<StorageObjectMetadataData>(metaKey, (cur) => ({
+        ...cur,
+        allowedUserIds: Array.from(new Set([...(cur.allowedUserIds ?? []), ...participants]))
+      }));
+    }
+  }
 
   broadcastToUsers(updatedConv!.envelope.data.participantIds, {
     type: "message.created",

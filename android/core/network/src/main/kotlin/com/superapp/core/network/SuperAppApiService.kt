@@ -67,12 +67,16 @@ interface SuperAppApiService {
     suspend fun restoreMedia(@Path("mediaId") mediaId: String): ApiResponseDto<StorageObjectDto>
 
     @GET("v1/media/{mediaId}/stream")
-    suspend fun getStreamAuthorization(@Path("mediaId") mediaId: String): ApiResponseDto<StreamAuthDto>
+    suspend fun getStreamAuthorization(
+        @Path("mediaId") mediaId: String,
+        @Query("chatId") chatId: String? = null
+    ): ApiResponseDto<StreamAuthDto>
 
     @GET("v1/media/{mediaId}/download")
     suspend fun getDownloadAuthorization(
         @Path("mediaId") mediaId: String,
-        @Query("shareToken") shareToken: String? = null
+        @Query("shareToken") shareToken: String? = null,
+        @Query("chatId") chatId: String? = null
     ): ApiResponseDto<DownloadAuthDto>
 
     @GET("v1/chats")

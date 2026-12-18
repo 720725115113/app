@@ -8,11 +8,12 @@ import {
   type ContentReportData,
   type FollowEdgeData,
   type PostData,
+  type StorageObjectMetadataData,
   type StoryData,
   type StoryViewerData,
   type UserProfileData
 } from "@superapp/contracts";
-import { ObjectManager, StoragePreconditionError, type StorageEngine } from "@superapp/storage-engine";
+import { ObjectManager, StoragePreconditionError, UploadManager, type StorageEngine } from "@superapp/storage-engine";
 import { z } from "zod";
 import { requireAuth } from "../middleware/authMiddleware.js";
 import { jsonSuccess } from "../middleware/response.js";
@@ -349,6 +350,17 @@ export async function handleCreateStory(ctx: RequestContext): Promise<Response> 
     key: sKey,
     createdAt: now.toISOString()
   });
+
+  if (body.mediaKind !== "TEXT" && story.mediaObjectId) {
+    const metaKey = UploadManager.metadataKey(story.mediaObjectId);
+    const metaRec = await ctx.engine.objectManager.getJson<StorageObjectMetadataData>(metaKey);
+    if (metaRec && metaRec.envelope.data.ownerId === userId) {
+      await ctx.engine.objectManager.updateJsonCas<StorageObjectMetadataData>(metaKey, (cur) => ({
+        ...cur,
+        sharedInStory: true
+      }));
+    }
+  }
 
   return jsonSuccess(story, ctx.requestId, 201);
 }

@@ -2,6 +2,7 @@ import {
   generateId,
   uploadCompleteSchema,
   uploadInitSchema,
+  type ConversationData,
   type DriveFolderData,
   type MediaRecordData,
   type PlaylistData,
@@ -188,6 +189,31 @@ export async function handleUploadCancel(ctx: RequestContext): Promise<Response>
   return jsonSuccess({ cancelled: true }, ctx.requestId);
 }
 
+async function canReadMedia(
+  ctx: RequestContext,
+  meta: StorageObjectMetadataData,
+  userId: string
+): Promise<boolean> {
+  if (meta.isPublic || meta.ownerId === userId) return true;
+  if (meta.sharedInStory) return true;
+  if (meta.allowedUserIds?.includes(userId)) return true;
+
+  const shareToken = ctx.url.searchParams.get("shareToken");
+  if (shareToken && meta.shareToken && shareToken === meta.shareToken) return true;
+
+  const chatId = ctx.url.searchParams.get("chatId");
+  if (chatId) {
+    const convRec = await ctx.engine.objectManager.getJson<ConversationData>(
+      ObjectManager.buildKey("messaging", "conversations", `${chatId}.json`)
+    );
+    const participants = convRec?.envelope.data.participantIds ?? [];
+    if (participants.includes(userId) && participants.includes(meta.ownerId)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function handleGetMedia(ctx: RequestContext): Promise<Response> {
   const { userId } = await requireAuth(ctx);
   const mediaId = ctx.params.mediaId!;
@@ -198,7 +224,7 @@ export async function handleGetMedia(ctx: RequestContext): Promise<Response> {
     throw new HttpError(404, "MEDIA_NOT_FOUND", "Media object not found");
   }
   const meta = metaRec.envelope.data;
-  if (!meta.isPublic && meta.ownerId !== userId) {
+  if (!(await canReadMedia(ctx, meta, userId))) {
     throw new HttpError(403, "FORBIDDEN", "Access denied to private media");
   }
 
@@ -257,7 +283,7 @@ export async function handleStreamMedia(ctx: RequestContext): Promise<Response> 
     throw new HttpError(404, "MEDIA_NOT_FOUND", "Active media not found");
   }
   const meta = metaRec.envelope.data;
-  if (!meta.isPublic && meta.ownerId !== userId) {
+  if (!(await canReadMedia(ctx, meta, userId))) {
     throw new HttpError(403, "FORBIDDEN", "Access denied");
   }
 
@@ -295,7 +321,9 @@ export async function handleStreamMedia(ctx: RequestContext): Promise<Response> 
     900
   );
   if (directUrl.startsWith("binding://")) {
-    directUrl = `${base}/v1/media/${mediaId}/stream?raw=1&token=${encodeURIComponent(mediaToken)}`;
+    const chatIdParam = ctx.url.searchParams.get("chatId");
+    const chatSuffix = chatIdParam ? `&chatId=${encodeURIComponent(chatIdParam)}` : "";
+    directUrl = `${base}/v1/media/${mediaId}/stream?raw=1&token=${encodeURIComponent(mediaToken)}${chatSuffix}`;
   }
 
   const catalogRec = await ctx.engine.objectManager.getJson<MediaRecordData>(
@@ -336,7 +364,7 @@ export async function handleServeHlsAsset(ctx: RequestContext): Promise<Response
     throw new HttpError(404, "MEDIA_NOT_FOUND", "Media not found");
   }
   const meta = metaRec.envelope.data;
-  if (!meta.isPublic && meta.ownerId !== userId) {
+  if (!(await canReadMedia(ctx, meta, userId))) {
     throw new HttpError(403, "FORBIDDEN", "Access denied to HLS asset");
   }
 
@@ -372,9 +400,7 @@ export async function handleDownloadMedia(ctx: RequestContext): Promise<Response
     throw new HttpError(404, "MEDIA_NOT_FOUND", "File not found");
   }
   const meta = metaRec.envelope.data;
-  const shareToken = ctx.url.searchParams.get("shareToken");
-  const authorizedByShare = Boolean(shareToken && meta.shareToken && shareToken === meta.shareToken);
-  if (!meta.isPublic && meta.ownerId !== userId && !authorizedByShare) {
+  if (!(await canReadMedia(ctx, meta, userId))) {
     throw new HttpError(403, "FORBIDDEN", "Access denied");
   }
 
@@ -387,7 +413,9 @@ export async function handleDownloadMedia(ctx: RequestContext): Promise<Response
       ctx.env.JWT_SECRET,
       600
     );
-    downloadUrl = `${base}/v1/media/${mediaId}/stream?raw=1&token=${encodeURIComponent(mediaToken)}`;
+    const chatIdParam = ctx.url.searchParams.get("chatId");
+    const chatSuffix = chatIdParam ? `&chatId=${encodeURIComponent(chatIdParam)}` : "";
+    downloadUrl = `${base}/v1/media/${mediaId}/stream?raw=1&token=${encodeURIComponent(mediaToken)}${chatSuffix}`;
   }
   return jsonSuccess(
     {

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,7 +30,9 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -75,10 +78,12 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.superapp.core.common.AppResult
+import com.superapp.core.common.TimeFormatter
 import com.superapp.core.designsystem.WhatsAppColors
 import com.superapp.core.filemanager.R2UploadCoordinator
 import com.superapp.core.network.CreateStoryRequestDto
@@ -89,7 +94,9 @@ import com.superapp.core.network.StoryViewerDto
 import com.superapp.core.network.SuperAppApiService
 import com.superapp.core.network.UserProfileDto
 import com.superapp.core.network.extractApiErrorMessage
+import com.superapp.core.security.ContactBookStore
 import com.superapp.core.security.EncryptedSessionStore
+import com.superapp.core.security.SavedContact
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -106,9 +113,11 @@ data class PendingStatusMedia(
 class StoriesViewModel @Inject constructor(
     private val api: SuperAppApiService,
     private val sessionStore: EncryptedSessionStore,
+    private val contactBookStore: ContactBookStore,
     private val uploadCoordinator: R2UploadCoordinator
 ) : ViewModel() {
     val currentUserId: String get() = sessionStore.getUserId().orEmpty()
+    val savedContacts: StateFlow<Map<String, SavedContact>> = contactBookStore.contacts
 
     private val _stories = MutableStateFlow<List<StoryDto>>(emptyList())
     val stories: StateFlow<List<StoryDto>> = _stories
@@ -249,16 +258,17 @@ class StoriesViewModel @Inject constructor(
     }
 
     fun resolveAuthorName(authorId: String): String {
-        if (authorId == currentUserId) return "My Status"
-        return _users.value[authorId]?.displayName
-            ?: _users.value[authorId]?.username
-            ?: "Contact ${authorId.takeLast(5)}"
+        if (authorId == currentUserId) return "My status"
+        val profile = _users.value[authorId]
+        val resolved = contactBookStore.resolveName(authorId, profile?.displayName, profile?.username)
+        return resolved.ifBlank { "Contact ${authorId.takeLast(5)}" }
     }
 
     fun resolveViewerName(viewerId: String): String {
-        return _users.value[viewerId]?.displayName
-            ?: _users.value[viewerId]?.username
-            ?: viewerId.takeLast(8)
+        if (viewerId == currentUserId) return "You"
+        val profile = _users.value[viewerId]
+        val resolved = contactBookStore.resolveName(viewerId, profile?.displayName, profile?.username)
+        return resolved.ifBlank { viewerId.takeLast(8) }
     }
 
     fun clearMessage() {
@@ -274,6 +284,8 @@ fun StoriesScreen(
     viewModel: StoriesViewModel = hiltViewModel()
 ) {
     val stories by viewModel.stories.collectAsState()
+    val users by viewModel.users.collectAsState()
+    val savedContacts by viewModel.savedContacts.collectAsState()
     val viewers by viewModel.viewers.collectAsState()
     val activeMediaUrl by viewModel.activeMediaUrl.collectAsState()
     val isMediaLoading by viewModel.isMediaLoading.collectAsState()
@@ -285,8 +297,20 @@ fun StoriesScreen(
     var pendingMedia by remember { mutableStateOf<PendingStatusMedia?>(null) }
     var pendingCaption by remember { mutableStateOf("") }
     var textStatusDraft by remember { mutableStateOf("") }
-    var viewingStory by remember { mutableStateOf<StoryDto?>(null) }
+    var viewingReel by remember { mutableStateOf<List<StoryDto>>(emptyList()) }
+    var viewingIndex by remember { mutableStateOf(0) }
+    var isPaused by remember { mutableStateOf(false) }
+    var statusProgress by remember { mutableStateOf(0f) }
     var replyDraft by remember { mutableStateOf("") }
+
+    val closeViewer: () -> Unit = {
+        viewingReel = emptyList()
+        viewingIndex = 0
+        isPaused = false
+        statusProgress = 0f
+        replyDraft = ""
+        viewModel.closeStory()
+    }
 
     val context = LocalContext.current
 
@@ -310,7 +334,7 @@ fun StoriesScreen(
         }
     }
 
-    val filtered = remember(stories, searchQuery) {
+    val filtered = remember(stories, users, savedContacts, searchQuery) {
         val unique = stories.distinctBy { it.storyId }
         if (searchQuery.isBlank()) unique
         else unique.filter {
@@ -318,8 +342,17 @@ fun StoriesScreen(
                 (it.caption ?: "").contains(searchQuery, ignoreCase = true)
         }
     }
-    val myStories = filtered.filter { it.authorId == viewModel.currentUserId }
-    val otherStories = filtered.filter { it.authorId != viewModel.currentUserId }
+    val myStories = remember(filtered) {
+        filtered.filter { it.authorId == viewModel.currentUserId }.sortedBy { it.createdAt }
+    }
+    val groupedOtherReels = remember(filtered) {
+        filtered
+            .filter { it.authorId != viewModel.currentUserId }
+            .groupBy { it.authorId }
+            .values
+            .map { list -> list.sortedBy { it.createdAt } }
+            .sortedByDescending { reel -> reel.maxOfOrNull { it.createdAt } ?: "" }
+    }
 
     val content: @Composable (Modifier) -> Unit = { mod ->
         Box(modifier = mod.fillMaxSize().background(WhatsAppColors.SurfaceWhite)) {
@@ -360,8 +393,8 @@ fun StoriesScreen(
                                 .fillMaxWidth()
                                 .clickable {
                                     if (myStories.isNotEmpty()) {
-                                        viewingStory = myStories.first()
-                                        viewModel.openStory(myStories.first())
+                                        viewingIndex = 0
+                                        viewingReel = myStories
                                     } else {
                                         showMediaChooser = true
                                     }
@@ -402,43 +435,25 @@ fun StoriesScreen(
                             Spacer(modifier = Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("My status", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = Color.Black)
+                                val latestMy = myStories.lastOrNull()
                                 Text(
-                                    text = if (myStories.isNotEmpty()) {
-                                        "${myStories.size} active update(s) · Tap to view"
+                                    text = if (latestMy != null) {
+                                        val timeLabel = TimeFormatter.formatStatusTime(latestMy.createdAt)
+                                        if (myStories.size > 1) "${myStories.size} updates · $timeLabel" else timeLabel
                                     } else {
-                                        "Tap to add photo or video status"
+                                        "Tap to add status update"
                                     },
                                     color = WhatsAppColors.TextSecondary,
                                     fontSize = 13.sp
                                 )
                             }
-                        }
-                    }
-
-                    if (myStories.size > 1) {
-                        item {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                myStories.forEachIndexed { idx, st ->
-                                    Surface(
-                                        color = WhatsAppColors.ChipUnselected,
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.clickable {
-                                            viewingStory = st
-                                            viewModel.openStory(st)
-                                        }
-                                    ) {
-                                        Text(
-                                            text = "Status ${idx + 1} (${st.mediaKind})",
-                                            color = Color.Black,
-                                            fontSize = 12.sp,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                        )
-                                    }
+                            if (myStories.isNotEmpty()) {
+                                IconButton(onClick = { showMediaChooser = true }) {
+                                    Icon(
+                                        Icons.Default.Add,
+                                        contentDescription = "Add another status",
+                                        tint = WhatsAppColors.TealDark
+                                    )
                                 }
                             }
                         }
@@ -454,7 +469,7 @@ fun StoriesScreen(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                         )
                     }
-                    if (otherStories.isEmpty()) {
+                    if (groupedOtherReels.isEmpty()) {
                         item {
                             Text(
                                 text = "No recent status updates from contacts.",
@@ -463,14 +478,18 @@ fun StoriesScreen(
                             )
                         }
                     } else {
-                        items(otherStories, key = { it.storyId }) { story ->
-                            val author = viewModel.resolveAuthorName(story.authorId)
+                        items(groupedOtherReels, key = { it.first().authorId }) { reel ->
+                            val latest = reel.last()
+                            val author = remember(latest.authorId, users, savedContacts) {
+                                viewModel.resolveAuthorName(latest.authorId)
+                            }
+                            val timeLabel = TimeFormatter.formatStatusTime(latest.createdAt)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        viewingStory = story
-                                        viewModel.openStory(story)
+                                        viewingIndex = 0
+                                        viewingReel = reel
                                     }
                                     .padding(horizontal = 16.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -493,7 +512,7 @@ fun StoriesScreen(
                                 Column {
                                     Text(author, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = Color.Black)
                                     Text(
-                                        text = "${story.mediaKind} · ${story.caption ?: "Tap to view"}",
+                                        text = if (reel.size > 1) "$timeLabel · ${reel.size} updates" else timeLabel,
                                         color = WhatsAppColors.TextSecondary,
                                         fontSize = 13.sp
                                     )
@@ -764,28 +783,89 @@ fun StoriesScreen(
         }
     }
 
-    // Full-screen In-App Status Viewer (Photo via Coil, Video via Media3 ExoPlayer)
-    viewingStory?.let { story ->
-        val author = viewModel.resolveAuthorName(story.authorId)
+    // Exact WhatsApp Full-screen Status Viewer (segmented progress bars, tap prev/next, pause, Photo & Video)
+    val activeStory = viewingReel.getOrNull(viewingIndex)
+    if (activeStory != null) {
+        val story = activeStory
+        val author = remember(story.authorId, users, savedContacts) {
+            viewModel.resolveAuthorName(story.authorId)
+        }
+        val goPrevious = {
+            if (viewingIndex > 0) {
+                viewingIndex -= 1
+            } else {
+                statusProgress = 0f
+            }
+        }
+        val goNext = {
+            if (viewingIndex + 1 < viewingReel.size) {
+                viewingIndex += 1
+            } else {
+                closeViewer()
+            }
+        }
+
+        LaunchedEffect(story.storyId) {
+            statusProgress = 0f
+            isPaused = false
+            viewModel.openStory(story)
+        }
+
+        LaunchedEffect(story.storyId, isMediaLoading, isPaused, replyDraft.isNotEmpty()) {
+            if (story.mediaKind != "VIDEO" && !isMediaLoading && !isPaused && replyDraft.isEmpty()) {
+                val totalSteps = 50
+                val startStep = (statusProgress * totalSteps).toInt().coerceIn(0, totalSteps)
+                for (step in startStep until totalSteps) {
+                    delay(100L)
+                    statusProgress = (step + 1) / totalSteps.toFloat()
+                }
+                goNext()
+            }
+        }
+
         Dialog(
-            onDismissRequest = {
-                viewingStory = null
-                viewModel.closeStory()
-            },
+            onDismissRequest = closeViewer,
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
             Surface(color = Color.Black, modifier = Modifier.fillMaxSize()) {
                 Column(modifier = Modifier.fillMaxSize().imePadding()) {
+                    // Segmented WhatsApp progress bars
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 12.dp),
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        viewingReel.forEachIndexed { idx, _ ->
+                            val seg = when {
+                                idx < viewingIndex -> 1f
+                                idx == viewingIndex -> statusProgress.coerceIn(0f, 1f)
+                                else -> 0f
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(Color(0x55FFFFFF))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .fillMaxWidth(seg)
+                                        .background(Color.White)
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = {
-                            viewingStory = null
-                            viewModel.closeStory()
-                        }) {
+                        IconButton(onClick = closeViewer) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Close", tint = Color.White)
                         }
                         Box(
@@ -798,12 +878,19 @@ fun StoriesScreen(
                             Text(author.take(2).uppercase(), fontWeight = FontWeight.Bold, color = Color.Black)
                         }
                         Spacer(modifier = Modifier.width(10.dp))
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(author, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                             Text(
-                                text = "${story.mediaKind} · Expires ${story.expiresAt.take(16).replace("T", " ")}",
+                                text = TimeFormatter.formatStatusTime(story.createdAt),
                                 color = Color(0xFFCBD5E1),
                                 fontSize = 12.sp
+                            )
+                        }
+                        IconButton(onClick = { isPaused = !isPaused }) {
+                            Icon(
+                                imageVector = if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                                contentDescription = if (isPaused) "Resume" else "Pause",
+                                tint = Color.White
                             )
                         }
                     }
@@ -841,14 +928,37 @@ fun StoriesScreen(
                                         playWhenReady = true
                                     }
                                 }
+                                LaunchedEffect(player, isPaused, replyDraft.isNotEmpty()) {
+                                    player.playWhenReady = !isPaused && replyDraft.isEmpty()
+                                }
+                                LaunchedEffect(player, story.storyId) {
+                                    while (true) {
+                                        val dur = player.duration
+                                        if (dur > 0L) {
+                                            statusProgress = (player.currentPosition.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                                        }
+                                        delay(100L)
+                                    }
+                                }
                                 DisposableEffect(player) {
-                                    onDispose { player.release() }
+                                    val listener = object : Player.Listener {
+                                        override fun onPlaybackStateChanged(playbackState: Int) {
+                                            if (playbackState == Player.STATE_ENDED) {
+                                                goNext()
+                                            }
+                                        }
+                                    }
+                                    player.addListener(listener)
+                                    onDispose {
+                                        player.removeListener(listener)
+                                        player.release()
+                                    }
                                 }
                                 AndroidView(
                                     factory = { ctx ->
                                         PlayerView(ctx).apply {
                                             this.player = player
-                                            useController = true
+                                            useController = false
                                         }
                                     },
                                     modifier = Modifier.fillMaxSize()
@@ -865,6 +975,28 @@ fun StoriesScreen(
                             else -> {
                                 Text("Could not load status media", color = Color.White)
                             }
+                        }
+
+                        // WhatsApp left/center/right tap zones: Previous | Pause/Play | Next
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(0.3f)
+                                    .fillMaxHeight()
+                                    .clickable { goPrevious() }
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(0.4f)
+                                    .fillMaxHeight()
+                                    .clickable { isPaused = !isPaused }
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(0.3f)
+                                    .fillMaxHeight()
+                                    .clickable { goNext() }
+                            )
                         }
                     }
 
@@ -896,7 +1028,9 @@ fun StoriesScreen(
                                     "0 views yet"
                                 } else {
                                     "Viewed by ${viewers.size}: " +
-                                        viewers.joinToString(", ") { viewModel.resolveViewerName(it.viewerId) }
+                                        viewers.joinToString(", ") {
+                                            "${viewModel.resolveViewerName(it.viewerId)} (${TimeFormatter.formatTime12h(it.viewedAt)})"
+                                        }
                                 },
                                 color = Color.White,
                                 fontSize = 14.sp

@@ -61,6 +61,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.superapp.core.common.ByteFormatter
+import com.superapp.core.common.TimeFormatter
 import com.superapp.core.designsystem.WhatsAppColors
 import com.superapp.core.network.PasswordChangeRequestDto
 import com.superapp.core.network.PrivacySettingsDto
@@ -244,7 +245,7 @@ fun SettingsScreen(
                             color = Color.Black
                         )
                         Text(
-                            text = profile?.bio?.takeIf { it.isNotBlank() } ?: "Hey there! I am using WhatsApp.",
+                            text = profile?.bio?.takeIf { it.isNotBlank() } ?: "Available",
                             color = WhatsAppColors.TextSecondary,
                             fontSize = 14.sp
                         )
@@ -314,7 +315,7 @@ fun SettingsScreen(
                 ) {
                     Column {
                         Text(ses.deviceName, fontWeight = FontWeight.Medium, color = Color.Black)
-                        Text("Last active: ${ses.lastActiveAt.take(16).replace("T", " ")}", fontSize = 12.sp, color = WhatsAppColors.TextSecondary)
+                        Text("Last active: ${TimeFormatter.formatDateTime12h(ses.lastActiveAt)}", fontSize = 12.sp, color = WhatsAppColors.TextSecondary)
                     }
                     Text("Log out", color = WhatsAppColors.DangerRed, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }

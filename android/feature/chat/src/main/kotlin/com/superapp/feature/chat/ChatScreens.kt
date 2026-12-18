@@ -36,8 +36,10 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Videocam
@@ -97,6 +99,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.superapp.core.common.AppResult
+import com.superapp.core.common.TimeFormatter
 import com.superapp.core.designsystem.WhatsAppColors
 import com.superapp.core.filemanager.R2UploadCoordinator
 import com.superapp.core.network.ChatMessageDto
@@ -113,7 +116,9 @@ import com.superapp.core.network.StartCallRequestDto
 import com.superapp.core.network.SuperAppApiService
 import com.superapp.core.network.UserProfileDto
 import com.superapp.core.network.extractApiErrorMessage
+import com.superapp.core.security.ContactBookStore
 import com.superapp.core.security.EncryptedSessionStore
+import com.superapp.core.security.SavedContact
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -133,10 +138,12 @@ data class InAppMediaViewerState(
 class ChatViewModel @Inject constructor(
     private val api: SuperAppApiService,
     private val sessionStore: EncryptedSessionStore,
+    private val contactBookStore: ContactBookStore,
     private val realtimeClient: RealtimeWebSocketClient,
     private val uploadCoordinator: R2UploadCoordinator
 ) : ViewModel() {
     val currentUserId: String get() = sessionStore.getUserId().orEmpty()
+    val savedContacts: StateFlow<Map<String, SavedContact>> = contactBookStore.contacts
 
     private val _chats = MutableStateFlow<List<ConversationDto>>(emptyList())
     val chats: StateFlow<List<ConversationDto>> = _chats
@@ -187,7 +194,11 @@ class ChatViewModel @Inject constructor(
                     evt.type == "typing" && convId == activeChatId -> {
                         val who = evt.userId
                         if (who != null && who != currentUserId) {
-                            val name = _contacts.value[who]?.displayName ?: "Typing"
+                            val name = contactBookStore.resolveName(
+                                who,
+                                _contacts.value[who]?.displayName,
+                                _contacts.value[who]?.username
+                            ).ifBlank { "Typing" }
                             _typingLabel.value = if (evt.isTyping) "$name is typing..." else null
                             typingClearJob?.cancel()
                             if (evt.isTyping) {
@@ -292,7 +303,7 @@ class ChatViewModel @Inject constructor(
                     .sortedBy { it.sequence }
                 sorted.filter { it.contentType == "IMAGE" && it.attachmentObjectId != null }
                     .forEach { msg ->
-                        msg.attachmentObjectId?.let { ensureMediaUrl(it) }
+                        msg.attachmentObjectId?.let { ensureMediaUrl(it, chatId) }
                     }
                 val latestIncoming = sorted.lastOrNull { it.senderId != currentUserId }
                 if (latestIncoming != null) {
@@ -307,10 +318,10 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    private fun ensureMediaUrl(objectId: String) {
+    private fun ensureMediaUrl(objectId: String, chatId: String) {
         if (_mediaUrls.value.containsKey(objectId)) return
         viewModelScope.launch {
-            runCatching { api.getDownloadAuthorization(objectId) }.onSuccess { res ->
+            runCatching { api.getDownloadAuthorization(objectId, chatId = chatId) }.onSuccess { res ->
                 val url = res.data?.downloadUrl
                 if (!url.isNullOrBlank()) {
                     _mediaUrls.value = _mediaUrls.value + (objectId to url)
@@ -507,6 +518,7 @@ class ChatViewModel @Inject constructor(
     fun resolveMediaForInAppViewer(
         objectId: String,
         contentType: String,
+        chatId: String,
         onReady: (String) -> Unit
     ) {
         val cached = _mediaUrls.value[objectId]
@@ -516,7 +528,7 @@ class ChatViewModel @Inject constructor(
         }
         viewModelScope.launch {
             if (contentType == "VIDEO" || contentType == "AUDIO") {
-                runCatching { api.getStreamAuthorization(objectId) }.onSuccess { res ->
+                runCatching { api.getStreamAuthorization(objectId, chatId = chatId) }.onSuccess { res ->
                     val url = res.data?.hlsMasterUrl ?: res.data?.directUrl
                     if (!url.isNullOrBlank()) {
                         onReady(url)
@@ -524,7 +536,7 @@ class ChatViewModel @Inject constructor(
                     }
                 }
             }
-            runCatching { api.getDownloadAuthorization(objectId) }.onSuccess { res ->
+            runCatching { api.getDownloadAuthorization(objectId, chatId = chatId) }.onSuccess { res ->
                 val url = res.data?.downloadUrl
                 if (!url.isNullOrBlank()) {
                     _mediaUrls.value = _mediaUrls.value + (objectId to url)
@@ -536,19 +548,58 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    fun saveContactName(userId: String, customName: String, username: String = "") {
+        contactBookStore.saveContact(userId, customName, username)
+    }
+
+    fun addContactByLookup(
+        query: String,
+        customName: String,
+        onSuccess: (UserProfileDto) -> Unit = {}
+    ) {
+        val trimmedQuery = query.trim()
+        if (trimmedQuery.isEmpty()) {
+            _bannerMessage.value = "Enter email, phone, or username"
+            return
+        }
+        viewModelScope.launch {
+            runCatching { api.searchUsers(trimmedQuery) }.onSuccess { res ->
+                val users = res.data?.users ?: emptyList()
+                val match = users.firstOrNull {
+                    it.email.equals(trimmedQuery, ignoreCase = true) ||
+                        it.phone.equals(trimmedQuery, ignoreCase = true) ||
+                        it.username.equals(trimmedQuery, ignoreCase = true)
+                } ?: users.firstOrNull()
+                if (match == null) {
+                    _bannerMessage.value = "No registered user found for \"$trimmedQuery\""
+                    return@onSuccess
+                }
+                _contacts.value = _contacts.value + (match.userId to match)
+                if (customName.isNotBlank()) {
+                    contactBookStore.saveContact(match.userId, customName, match.username)
+                }
+                searchContacts("")
+                onSuccess(match)
+            }.onFailure {
+                _bannerMessage.value = extractApiErrorMessage(it, "Could not add contact")
+            }
+        }
+    }
+
     fun resolveChatTitle(chat: ConversationDto): String {
         if (chat.type == "GROUP") return chat.title ?: "Group Chat"
         val peerId = chat.participantIds.firstOrNull { it != currentUserId }
-        return _contacts.value[peerId]?.displayName
-            ?: _contacts.value[peerId]?.username
-            ?: "Chat ${chat.conversationId.takeLast(6)}"
+            ?: return "Chat ${chat.conversationId.takeLast(6)}"
+        val profile = _contacts.value[peerId]
+        val resolved = contactBookStore.resolveName(peerId, profile?.displayName, profile?.username)
+        return resolved.ifBlank { "Chat ${chat.conversationId.takeLast(6)}" }
     }
 
     fun resolveUserName(userId: String): String {
         if (userId == currentUserId) return "You"
-        return _contacts.value[userId]?.displayName
-            ?: _contacts.value[userId]?.username
-            ?: userId.takeLast(8)
+        val profile = _contacts.value[userId]
+        val resolved = contactBookStore.resolveName(userId, profile?.displayName, profile?.username)
+        return resolved.ifBlank { userId.takeLast(8) }
     }
 
     fun clearBanner() {
@@ -565,11 +616,17 @@ fun ChatListScreen(
 ) {
     val chats by viewModel.chats.collectAsState()
     val contacts by viewModel.contacts.collectAsState()
+    val savedContacts by viewModel.savedContacts.collectAsState()
     val searchResults by viewModel.searchResults.collectAsState()
     val banner by viewModel.bannerMessage.collectAsState()
 
     var filterIndex by remember { mutableStateOf(0) }
     var showNewChatDialog by remember { mutableStateOf(false) }
+    var showAddContactDialog by remember { mutableStateOf(false) }
+    var addContactLookup by remember { mutableStateOf("") }
+    var addContactAlias by remember { mutableStateOf("") }
+    var editingContactUser by remember { mutableStateOf<UserProfileDto?>(null) }
+    var editAliasDraft by remember { mutableStateOf("") }
     var contactQuery by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
@@ -580,7 +637,7 @@ fun ChatListScreen(
         }
     }
 
-    val filteredChats = remember(chats, contacts, searchQuery, filterIndex) {
+    val filteredChats = remember(chats, contacts, savedContacts, searchQuery, filterIndex) {
         chats.distinctBy { it.conversationId }.filter { chat ->
             val matchesFilter = when (filterIndex) {
                 1 -> chat.type == "GROUP"
@@ -669,9 +726,9 @@ fun ChatListScreen(
                     contentPadding = PaddingValues(bottom = 88.dp)
                 ) {
                     items(filteredChats, key = { it.conversationId }) { chat ->
-                        val title = viewModel.resolveChatTitle(chat)
+                        val title = remember(chat, contacts, savedContacts) { viewModel.resolveChatTitle(chat) }
                         val initials = title.take(2).uppercase()
-                        val timeText = chat.lastMessageAt?.substringAfter("T")?.take(5) ?: ""
+                        val timeText = TimeFormatter.formatChatListTime(chat.lastMessageAt)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -801,6 +858,29 @@ fun ChatListScreen(
                         Spacer(modifier = Modifier.width(12.dp))
                         Text("New group", fontWeight = FontWeight.SemiBold, color = Color.Black)
                     }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                addContactLookup = ""
+                                addContactAlias = ""
+                                showAddContactDialog = true
+                            }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(WhatsAppColors.GreenSoft),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.PersonAdd, contentDescription = null, tint = Color.Black)
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text("New contact", fontWeight = FontWeight.SemiBold, color = Color.Black)
+                    }
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = contactQuery,
@@ -821,6 +901,9 @@ fun ChatListScreen(
                     Spacer(modifier = Modifier.height(8.dp))
                     LazyColumn(modifier = Modifier.height(240.dp)) {
                         items(searchResults.distinctBy { it.userId }, key = { it.userId }) { user ->
+                            val resolvedName = remember(user, savedContacts) {
+                                viewModel.resolveUserName(user.userId)
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -839,20 +922,33 @@ fun ChatListScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        user.displayName.take(2).uppercase(),
+                                        resolvedName.take(2).uppercase(),
                                         fontWeight = FontWeight.Bold,
                                         color = Color.Black
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(10.dp))
-                                Column {
-                                    Text(user.displayName, fontWeight = FontWeight.SemiBold, color = Color.Black)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(resolvedName, fontWeight = FontWeight.SemiBold, color = Color.Black)
                                     Text(
                                         "@${user.username}" + if (user.bio.isNotBlank()) " · ${user.bio}" else "",
                                         fontSize = 12.sp,
                                         color = WhatsAppColors.TextSecondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        editingContactUser = user
+                                        editAliasDraft = savedContacts[user.userId]?.customName ?: user.displayName
+                                    }
+                                ) {
+                                    Icon(
+                                        Icons.Default.Edit,
+                                        contentDescription = "Edit contact name",
+                                        tint = WhatsAppColors.TealDark,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
@@ -863,6 +959,98 @@ fun ChatListScreen(
             confirmButton = {
                 TextButton(onClick = { showNewChatDialog = false }) {
                     Text("Close", color = WhatsAppColors.TealDark)
+                }
+            }
+        )
+    }
+
+    if (showAddContactDialog) {
+        AlertDialog(
+            onDismissRequest = { showAddContactDialog = false },
+            containerColor = Color.White,
+            title = { Text("Add Contact", fontWeight = FontWeight.Bold, color = Color.Black) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = addContactLookup,
+                        onValueChange = { addContactLookup = it },
+                        label = { Text("Email, Phone, or Username", color = Color.Black) },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.Black,
+                            unfocusedTextColor = Color.Black,
+                            focusedLabelColor = Color.Black,
+                            unfocusedLabelColor = Color.Black
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = addContactAlias,
+                        onValueChange = { addContactAlias = it },
+                        label = { Text("Contact Name", color = Color.Black) },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.Black,
+                            unfocusedTextColor = Color.Black,
+                            focusedLabelColor = Color.Black,
+                            unfocusedLabelColor = Color.Black
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.addContactByLookup(addContactLookup, addContactAlias) { user ->
+                            showAddContactDialog = false
+                            showNewChatDialog = false
+                            viewModel.startOrOpenDirectChat(user.userId, onOpenChat)
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = WhatsAppColors.TealDark)
+                ) { Text("Save & Chat", color = Color.White) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddContactDialog = false }) {
+                    Text("Cancel", color = Color.Black)
+                }
+            }
+        )
+    }
+
+    editingContactUser?.let { user ->
+        AlertDialog(
+            onDismissRequest = { editingContactUser = null },
+            containerColor = Color.White,
+            title = { Text("Edit Contact Name", fontWeight = FontWeight.Bold, color = Color.Black) },
+            text = {
+                OutlinedTextField(
+                    value = editAliasDraft,
+                    onValueChange = { editAliasDraft = it },
+                    label = { Text("Contact Name", color = Color.Black) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.Black,
+                        unfocusedTextColor = Color.Black,
+                        focusedLabelColor = Color.Black,
+                        unfocusedLabelColor = Color.Black
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.saveContactName(user.userId, editAliasDraft, user.username)
+                        editingContactUser = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = WhatsAppColors.TealDark)
+                ) { Text("Save", color = Color.White) }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingContactUser = null }) {
+                    Text("Cancel", color = Color.Black)
                 }
             }
         )
@@ -879,6 +1067,8 @@ fun ChatDetailScreen(
     val activeChat by viewModel.activeChat.collectAsState()
     val messages by viewModel.messages.collectAsState()
     val chats by viewModel.chats.collectAsState()
+    val contacts by viewModel.contacts.collectAsState()
+    val savedContacts by viewModel.savedContacts.collectAsState()
     val typingLabel by viewModel.typingLabel.collectAsState()
     val isUploading by viewModel.isUploading.collectAsState()
     val banner by viewModel.bannerMessage.collectAsState()
@@ -894,6 +1084,8 @@ fun ChatDetailScreen(
     var showSearchBar by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showMenu by remember { mutableStateOf(false) }
+    var showEditContactDialog by remember { mutableStateOf(false) }
+    var editContactNameDraft by remember { mutableStateOf("") }
     var showAttachDialog by remember { mutableStateOf(false) }
     var pendingContentType by remember { mutableStateOf("DOCUMENT") }
     var pendingCategory by remember { mutableStateOf("document") }
@@ -938,7 +1130,9 @@ fun ChatDetailScreen(
             runCatching { listState.animateScrollToItem((displayMessages.size - 1).coerceAtLeast(0)) }
         }
     }
-    val chatTitle = activeChat?.let { viewModel.resolveChatTitle(it) } ?: "Chat"
+    val chatTitle = remember(activeChat, contacts, savedContacts) {
+        activeChat?.let { viewModel.resolveChatTitle(it) } ?: "Chat"
+    }
     val pinnedId = activeChat?.pinnedMessageIds?.lastOrNull()
     val pinnedMsg = displayMessages.firstOrNull { it.messageId == pinnedId }
     val messageById = remember(displayMessages) { displayMessages.associateBy { it.messageId } }
@@ -1053,6 +1247,21 @@ fun ChatDetailScreen(
                                             showSearchBar = true
                                         }
                                     )
+                                    if (activeChat?.type == "DIRECT") {
+                                        DropdownMenuItem(
+                                            text = { Text("Edit contact name", color = Color.Black) },
+                                            onClick = {
+                                                showMenu = false
+                                                val peerId = activeChat?.participantIds?.firstOrNull {
+                                                    it != viewModel.currentUserId
+                                                }
+                                                if (peerId != null) {
+                                                    editContactNameDraft = viewModel.resolveUserName(peerId)
+                                                    showEditContactDialog = true
+                                                }
+                                            }
+                                        )
+                                    }
                                     DropdownMenuItem(
                                         text = { Text("Mute notifications", color = Color.Black) },
                                         onClick = {
@@ -1260,7 +1469,8 @@ fun ChatDetailScreen(
                                                     .clickable {
                                                         viewModel.resolveMediaForInAppViewer(
                                                             objId,
-                                                            msg.contentType
+                                                            msg.contentType,
+                                                            chatId
                                                         ) { url ->
                                                             if (msg.contentType == "DOCUMENT") {
                                                                 runCatching { uriHandler.openUri(url) }
@@ -1315,7 +1525,7 @@ fun ChatDetailScreen(
                                         Text("Edited", color = WhatsAppColors.TextSecondary, fontSize = 10.sp)
                                     }
                                     Text(
-                                        text = if (msg.createdAt == "Now") "Now" else msg.createdAt.substringAfter("T").take(5),
+                                        text = if (msg.createdAt == "Now") "Now" else TimeFormatter.formatTime12h(msg.createdAt),
                                         color = WhatsAppColors.TextSecondary,
                                         fontSize = 11.sp
                                     )
@@ -1662,6 +1872,46 @@ fun ChatDetailScreen(
             },
             confirmButton = {
                 TextButton(onClick = { forwardSource = null }) {
+                    Text("Cancel", color = Color.Black)
+                }
+            }
+        )
+    }
+
+    if (showEditContactDialog) {
+        val peerId = activeChat?.participantIds?.firstOrNull { it != viewModel.currentUserId }
+        AlertDialog(
+            onDismissRequest = { showEditContactDialog = false },
+            containerColor = Color.White,
+            title = { Text("Edit Contact Name", color = Color.Black, fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = editContactNameDraft,
+                    onValueChange = { editContactNameDraft = it },
+                    label = { Text("Contact Name", color = Color.Black) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.Black,
+                        unfocusedTextColor = Color.Black,
+                        focusedLabelColor = Color.Black,
+                        unfocusedLabelColor = Color.Black
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (peerId != null) {
+                            viewModel.saveContactName(peerId, editContactNameDraft)
+                        }
+                        showEditContactDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = WhatsAppColors.TealDark)
+                ) { Text("Save", color = Color.White) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditContactDialog = false }) {
                     Text("Cancel", color = Color.Black)
                 }
             }

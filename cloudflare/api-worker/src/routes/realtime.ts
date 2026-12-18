@@ -2,9 +2,10 @@ import {
   generateId,
   type ChatMessageData,
   type ConversationData,
-  type RealtimeWsEvent
+  type RealtimeWsEvent,
+  type StorageObjectMetadataData
 } from "@superapp/contracts";
-import { AccountManager, createStorageEngine, ObjectManager, type StorageEngine } from "@superapp/storage-engine";
+import { AccountManager, createStorageEngine, ObjectManager, UploadManager, type StorageEngine } from "@superapp/storage-engine";
 import { requireAuth } from "../middleware/authMiddleware.js";
 import { jsonSuccess, mapErrorToResponse } from "../middleware/response.js";
 import type { RequestContext, WorkerEnv } from "../types.js";
@@ -139,6 +140,18 @@ export async function handleRealtimeWebSocket(ctx: RequestContext): Promise<Resp
           key: mKey,
           createdAt: now
         });
+
+        if (chatMsg.attachmentObjectId) {
+          const metaKey = UploadManager.metadataKey(chatMsg.attachmentObjectId);
+          const metaRec = await engine.objectManager.getJson<StorageObjectMetadataData>(metaKey);
+          if (metaRec && metaRec.envelope.data.ownerId === userId) {
+            const participants = updatedConv!.envelope.data.participantIds;
+            await engine.objectManager.updateJsonCas<StorageObjectMetadataData>(metaKey, (cur) => ({
+              ...cur,
+              allowedUserIds: Array.from(new Set([...(cur.allowedUserIds ?? []), ...participants]))
+            }));
+          }
+        }
 
         const event: RealtimeWsEvent = {
           type: "message.created",

@@ -56,13 +56,16 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.superapp.core.common.TimeFormatter
 import com.superapp.core.designsystem.WhatsAppColors
 import com.superapp.core.network.CallSessionDto
 import com.superapp.core.network.StartCallRequestDto
 import com.superapp.core.network.SuperAppApiService
 import com.superapp.core.network.UserProfileDto
 import com.superapp.core.network.extractApiErrorMessage
+import com.superapp.core.security.ContactBookStore
 import com.superapp.core.security.EncryptedSessionStore
+import com.superapp.core.security.SavedContact
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -72,9 +75,11 @@ import javax.inject.Inject
 @HiltViewModel
 class CallsViewModel @Inject constructor(
     private val api: SuperAppApiService,
-    private val sessionStore: EncryptedSessionStore
+    private val sessionStore: EncryptedSessionStore,
+    private val contactBookStore: ContactBookStore
 ) : ViewModel() {
     val currentUserId: String get() = sessionStore.getUserId().orEmpty()
+    val savedContacts: StateFlow<Map<String, SavedContact>> = contactBookStore.contacts
 
     private val _activeCall = MutableStateFlow<CallSessionDto?>(null)
     val activeCall: StateFlow<CallSessionDto?> = _activeCall
@@ -137,9 +142,15 @@ class CallsViewModel @Inject constructor(
         } else {
             call.callerId
         }
-        return _contacts.value.firstOrNull { it.userId == peerId }?.displayName
-            ?: peerId?.takeLast(8)
-            ?: "Unknown"
+        if (peerId == null) return "Unknown"
+        val profile = _contacts.value.firstOrNull { it.userId == peerId }
+        val resolved = contactBookStore.resolveName(peerId, profile?.displayName, profile?.username)
+        return resolved.ifBlank { peerId.takeLast(8) }
+    }
+
+    fun resolveContactName(user: UserProfileDto): String {
+        val resolved = contactBookStore.resolveName(user.userId, user.displayName, user.username)
+        return resolved.ifBlank { user.userId.takeLast(8) }
     }
 
     fun clearError() {
@@ -157,6 +168,7 @@ fun CallsScreen(
     val activeCall by viewModel.activeCall.collectAsState()
     val history by viewModel.history.collectAsState()
     val contacts by viewModel.contacts.collectAsState()
+    val savedContacts by viewModel.savedContacts.collectAsState()
     val errorMsg by viewModel.errorMsg.collectAsState()
 
     var showNewCallDialog by remember { mutableStateOf(false) }
@@ -166,7 +178,7 @@ fun CallsScreen(
 
     LaunchedEffect(Unit) { viewModel.loadCalls() }
 
-    val filtered = remember(history, contacts, searchQuery) {
+    val filtered = remember(history, contacts, savedContacts, searchQuery) {
         val unique = history.distinctBy { it.callId }
         if (searchQuery.isBlank()) unique
         else unique.filter {
@@ -299,8 +311,10 @@ fun CallsScreen(
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
+                                        val timeStr = TimeFormatter.formatDateTime12h(call.startedAt)
                                         Text(
-                                            text = "${call.status} · ${call.durationSeconds}s",
+                                            text = "${call.status} · ${call.durationSeconds}s" +
+                                                if (timeStr.isNotEmpty()) " · $timeStr" else "",
                                             color = WhatsAppColors.TextSecondary,
                                             fontSize = 13.sp
                                         )
@@ -359,13 +373,16 @@ fun CallsScreen(
             title = { Text("Select Contact to Call", color = Color.Black, fontWeight = FontWeight.Bold) },
             text = {
                 LazyColumn(modifier = Modifier.height(260.dp)) {
-                    items(contacts, key = { it.userId }) { user ->
+                    items(contacts.distinctBy { it.userId }, key = { it.userId }) { user ->
+                        val resolvedName = remember(user, savedContacts) {
+                            viewModel.resolveContactName(user)
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(user.displayName, fontWeight = FontWeight.SemiBold, color = Color.Black)
+                                Text(resolvedName, fontWeight = FontWeight.SemiBold, color = Color.Black)
                                 Text("@${user.username}", fontSize = 12.sp, color = WhatsAppColors.TextSecondary)
                             }
                             IconButton(onClick = {

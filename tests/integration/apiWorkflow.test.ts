@@ -190,15 +190,25 @@ describe("Super App API Integration Workflows", () => {
       env,
       "POST",
       `/v1/chats/${chatId}/messages`,
-      { contentType: "TEXT", text: "Hey Bob!" },
+      { contentType: "IMAGE", text: "Pic", attachmentObjectId: init1.json.data.objectId },
       tokenA
     );
     expect(msgRes.status).toBe(201);
     expect(msgRes.json.data.status).toBe("STORED");
 
+    const receiverMedia = await reqJson(
+      app,
+      env,
+      "GET",
+      `/v1/media/${init1.json.data.objectId}/download`,
+      undefined,
+      tokenB
+    );
+    expect(receiverMedia.status).toBe(200);
+
     const listB = await reqJson(app, env, "GET", `/v1/chats/${chatId}/messages`, undefined, tokenB);
     expect(listB.status).toBe(200);
-    expect(listB.json.data.messages[0].text).toBe("Hey Bob!");
+    expect(listB.json.data.messages[0].text).toBe("Pic");
 
     const searchBob = await reqJson(app, env, "GET", "/v1/users/search?q=Bob", undefined, tokenA);
     expect(searchBob.status).toBe(200);

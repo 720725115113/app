@@ -13,7 +13,7 @@
     <application
         android:name=".SuperAppApplication"
         android:allowBackup="false"
-        android:label="WhatsApp"
+        android:label="Chats"
         android:supportsRtl="true"
         android:usesCleartextTraffic="false">
 

@@ -64,7 +64,7 @@ fun HomeDashboardScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var menuExpanded by remember { mutableStateOf(false) }
 
-    val tabTitles = listOf("WhatsApp", "Updates", "Communities", "Calls")
+    val tabTitles = listOf("Chats", "Updates", "Communities", "Calls")
 
     Scaffold(
         containerColor = WhatsAppColors.SurfaceWhite,
@@ -125,7 +125,7 @@ fun HomeDashboardScreen(
                                 text = tabTitles[selectedTab],
                                 fontSize = 22.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (selectedTab == 0) WhatsAppColors.TealDark else Color.Black
+                                color = Color.Black
                             )
                         },
                         actions = {

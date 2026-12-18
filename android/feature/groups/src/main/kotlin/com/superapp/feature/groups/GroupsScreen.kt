@@ -68,7 +68,9 @@ import com.superapp.core.network.SuperAppApiService
 import com.superapp.core.network.UpdateGroupRequestDto
 import com.superapp.core.network.UserProfileDto
 import com.superapp.core.network.extractApiErrorMessage
+import com.superapp.core.security.ContactBookStore
 import com.superapp.core.security.EncryptedSessionStore
+import com.superapp.core.security.SavedContact
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -78,9 +80,16 @@ import javax.inject.Inject
 @HiltViewModel
 class GroupsViewModel @Inject constructor(
     private val api: SuperAppApiService,
-    private val sessionStore: EncryptedSessionStore
+    private val sessionStore: EncryptedSessionStore,
+    private val contactBookStore: ContactBookStore
 ) : ViewModel() {
     val currentUserId: String get() = sessionStore.getUserId().orEmpty()
+    val savedContacts: StateFlow<Map<String, SavedContact>> = contactBookStore.contacts
+
+    fun resolveContactName(user: UserProfileDto): String {
+        val resolved = contactBookStore.resolveName(user.userId, user.displayName, user.username)
+        return resolved.ifBlank { user.userId.takeLast(8) }
+    }
 
     private val _groups = MutableStateFlow<List<ConversationDto>>(emptyList())
     val groups: StateFlow<List<ConversationDto>> = _groups
@@ -192,6 +201,7 @@ fun GroupsScreen(
 ) {
     val groups by viewModel.groups.collectAsState()
     val contacts by viewModel.contacts.collectAsState()
+    val savedContacts by viewModel.savedContacts.collectAsState()
     val status by viewModel.status.collectAsState()
 
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -368,8 +378,11 @@ fun GroupsScreen(
                     )
                     Text("Add Participants:", fontWeight = FontWeight.SemiBold, color = Color.Black, fontSize = 13.sp)
                     LazyColumn(modifier = Modifier.height(150.dp)) {
-                        items(contacts, key = { it.userId }) { user ->
+                        items(contacts.distinctBy { it.userId }, key = { it.userId }) { user ->
                             val checked = selectedMembers.contains(user.userId)
+                            val resolvedName = remember(user, savedContacts) {
+                                viewModel.resolveContactName(user)
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -386,7 +399,7 @@ fun GroupsScreen(
                                         else selectedMembers.remove(user.userId)
                                     }
                                 )
-                                Text(user.displayName, color = Color.Black)
+                                Text(resolvedName, color = Color.Black)
                             }
                         }
                     }
@@ -471,11 +484,17 @@ fun GroupsScreen(
                     }
                     Text("Add Member:", fontWeight = FontWeight.SemiBold, color = Color.Black, fontSize = 13.sp)
                     LazyColumn(modifier = Modifier.height(110.dp)) {
-                        items(contacts.filter { !grp.participantIds.contains(it.userId) }, key = { it.userId }) { c ->
+                        items(
+                            contacts.distinctBy { it.userId }.filter { !grp.participantIds.contains(it.userId) },
+                            key = { it.userId }
+                        ) { c ->
+                            val resolvedName = remember(c, savedContacts) {
+                                viewModel.resolveContactName(c)
+                            }
                             TextButton(
                                 onClick = { viewModel.addMember(grp.conversationId, c.userId) },
                                 modifier = Modifier.fillMaxWidth()
-                            ) { Text("+ Add ${c.displayName}", color = WhatsAppColors.TealDark) }
+                            ) { Text("+ Add $resolvedName", color = WhatsAppColors.TealDark) }
                         }
                     }
                     TextButton(
