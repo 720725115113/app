@@ -6,7 +6,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -15,6 +19,13 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import javax.inject.Inject
 import javax.inject.Singleton
+
+data class RealtimeWsParsedEvent(
+    val type: String,
+    val conversationId: String? = null,
+    val userId: String? = null,
+    val isTyping: Boolean = false
+)
 
 @Singleton
 class RealtimeWebSocketClient @Inject constructor(
@@ -25,6 +36,9 @@ class RealtimeWebSocketClient @Inject constructor(
     private var webSocket: WebSocket? = null
     private val _incomingEvents = MutableSharedFlow<String>(extraBufferCapacity = 64)
     val incomingEvents: SharedFlow<String> = _incomingEvents
+
+    private val _parsedEvents = MutableSharedFlow<RealtimeWsParsedEvent>(extraBufferCapacity = 64)
+    val parsedEvents: SharedFlow<RealtimeWsParsedEvent> = _parsedEvents
 
     private val _isConnected = MutableStateFlow(false)
     val isConnected: StateFlow<Boolean> = _isConnected
@@ -44,6 +58,18 @@ class RealtimeWebSocketClient @Inject constructor(
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     _incomingEvents.tryEmit(text)
+                    runCatching {
+                        val obj = json.parseToJsonElement(text).jsonObject
+                        val type = obj["type"]?.jsonPrimitive?.contentOrNull ?: return@runCatching
+                        _parsedEvents.tryEmit(
+                            RealtimeWsParsedEvent(
+                                type = type,
+                                conversationId = obj["conversationId"]?.jsonPrimitive?.contentOrNull,
+                                userId = obj["userId"]?.jsonPrimitive?.contentOrNull,
+                                isTyping = obj["isTyping"]?.jsonPrimitive?.booleanOrNull == true
+                            )
+                        )
+                    }
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {

@@ -19,11 +19,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AddCall
+import androidx.compose.material.icons.automirrored.filled.CallMade
+import androidx.compose.material.icons.automirrored.filled.CallReceived
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
-import androidx.compose.material.icons.filled.CallMade
-import androidx.compose.material.icons.filled.CallReceived
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -293,7 +292,7 @@ fun CallsScreen(
                                     Text(peerName, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = Color.Black)
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Icon(
-                                            imageVector = if (isOutgoing) Icons.Default.CallMade else Icons.Default.CallReceived,
+                                            imageVector = if (isOutgoing) Icons.AutoMirrored.Filled.CallMade else Icons.AutoMirrored.Filled.CallReceived,
                                             contentDescription = null,
                                             tint = if (call.status == "MISSED") WhatsAppColors.DangerRed else WhatsAppColors.TealDark,
                                             modifier = Modifier.size(14.dp)
@@ -334,7 +333,7 @@ fun CallsScreen(
                 contentColor = Color.Black,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(18.dp)
             ) {
-                Icon(Icons.Default.AddCall, contentDescription = "New Call", tint = Color.Black)
+                Icon(Icons.Default.Call, contentDescription = "New Call", tint = Color.Black)
             }
         }
     }

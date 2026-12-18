@@ -29,10 +29,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
@@ -109,11 +109,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import javax.inject.Inject
 
 @HiltViewModel
@@ -121,8 +116,7 @@ class ChatViewModel @Inject constructor(
     private val api: SuperAppApiService,
     private val sessionStore: EncryptedSessionStore,
     private val realtimeClient: RealtimeWebSocketClient,
-    private val uploadCoordinator: R2UploadCoordinator,
-    private val json: Json
+    private val uploadCoordinator: R2UploadCoordinator
 ) : ViewModel() {
     val currentUserId: String get() = sessionStore.getUserId().orEmpty()
 
@@ -154,26 +148,21 @@ class ChatViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            realtimeClient.incomingEvents.collect { raw ->
-                runCatching {
-                    val obj = json.parseToJsonElement(raw).jsonObject
-                    val type = obj["type"]?.jsonPrimitive?.contentOrNull
-                    val convId = obj["conversationId"]?.jsonPrimitive?.contentOrNull
-                    if (type == "message.created" && convId != null) {
-                        if (convId == activeChatId) {
-                            loadMessages(convId)
-                        }
-                        loadChats()
-                    } else if (type == "typing" && convId == activeChatId) {
-                        val who = obj["userId"]?.jsonPrimitive?.contentOrNull
-                        val isTyping = obj["isTyping"]?.jsonPrimitive?.booleanOrNull == true
-                        if (who != null && who != currentUserId) {
-                            val name = _contacts.value[who]?.displayName ?: "Typing"
-                            _typingLabel.value = if (isTyping) "$name is typing..." else null
-                            if (isTyping) {
-                                delay(3000)
-                                _typingLabel.value = null
-                            }
+            realtimeClient.parsedEvents.collect { evt ->
+                val convId = evt.conversationId
+                if (evt.type == "message.created" && convId != null) {
+                    if (convId == activeChatId) {
+                        loadMessages(convId)
+                    }
+                    loadChats()
+                } else if (evt.type == "typing" && convId == activeChatId) {
+                    val who = evt.userId
+                    if (who != null && who != currentUserId) {
+                        val name = _contacts.value[who]?.displayName ?: "Typing"
+                        _typingLabel.value = if (evt.isTyping) "$name is typing..." else null
+                        if (evt.isTyping) {
+                            delay(3000)
+                            _typingLabel.value = null
                         }
                     }
                 }
@@ -660,7 +649,7 @@ fun ChatListScreen(
                 .align(Alignment.BottomEnd)
                 .padding(18.dp)
         ) {
-            Icon(Icons.Default.Chat, contentDescription = "New Chat", tint = Color.Black)
+            Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = "New Chat", tint = Color.Black)
         }
     }
 
