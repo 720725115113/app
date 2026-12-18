@@ -8,7 +8,7 @@ export function toHex(bytes: Uint8Array): string {
 
 export async function sha256Hex(input: string | Uint8Array): Promise<string> {
   const data = typeof input === "string" ? encoder.encode(input) : input;
-  const digest = await crypto.subtle.digest("SHA-256", data);
+  const digest = await crypto.subtle.digest("SHA-256", data as BufferSource);
   return toHex(new Uint8Array(digest));
 }
 

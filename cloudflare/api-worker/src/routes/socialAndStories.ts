@@ -13,10 +13,12 @@ import {
   type UserProfileData
 } from "@superapp/contracts";
 import { ObjectManager, StoragePreconditionError, type StorageEngine } from "@superapp/storage-engine";
+import { z } from "zod";
 import { requireAuth } from "../middleware/authMiddleware.js";
 import { jsonSuccess } from "../middleware/response.js";
 import { parseJsonBody } from "../middleware/validation.js";
 import { AuthService } from "../services/authService.js";
+import { createNotification } from "../services/notificationHelper.js";
 import { HttpError, type RequestContext } from "../types.js";
 
 const FAN_OUT_ON_WRITE_FOLLOWER_LIMIT = 1000;
@@ -193,6 +195,17 @@ export async function handleLikePost(ctx: RequestContext): Promise<Response> {
       ...cur,
       likeCount: cur.likeCount + 1
     }));
+    if (updated) {
+      await createNotification(ctx.engine, {
+        recipientId: updated.envelope.data.authorId,
+        actorId: userId,
+        type: "POST_LIKE",
+        title: "New like",
+        body: "Someone liked your post",
+        entityId: postId,
+        entityType: "POST"
+      });
+    }
     return jsonSuccess({ liked: true, likeCount: updated?.envelope.data.likeCount ?? 1 }, ctx.requestId);
   } catch (err) {
     if (err instanceof StoragePreconditionError) {
@@ -225,10 +238,21 @@ export async function handleCommentPost(ctx: RequestContext): Promise<Response> 
     key: cKey,
     createdAt: now
   });
-  await ctx.engine.objectManager.updateJsonCas<PostData>(postKey(postId), (cur) => ({
+  const updatedPost = await ctx.engine.objectManager.updateJsonCas<PostData>(postKey(postId), (cur) => ({
     ...cur,
     commentCount: cur.commentCount + 1
   }));
+  if (updatedPost) {
+    await createNotification(ctx.engine, {
+      recipientId: updatedPost.envelope.data.authorId,
+      actorId: userId,
+      type: "POST_COMMENT",
+      title: "New comment",
+      body: body.text.slice(0, 120),
+      entityId: postId,
+      entityType: "POST"
+    });
+  }
 
   return jsonSuccess(comment, ctx.requestId, 201);
 }
@@ -260,6 +284,15 @@ export async function handleFollowUser(ctx: RequestContext): Promise<Response> {
       AuthService.profileKey(userId),
       (cur) => ({ ...cur, followingCount: cur.followingCount + 1 })
     );
+    await createNotification(ctx.engine, {
+      recipientId: targetUserId,
+      actorId: userId,
+      type: "NEW_FOLLOWER",
+      title: "New follower",
+      body: "Someone started following you",
+      entityId: userId,
+      entityType: "USER"
+    });
   } catch (err) {
     if (!(err instanceof StoragePreconditionError)) throw err;
   }
@@ -339,14 +372,20 @@ export async function handleGetStory(ctx: RequestContext): Promise<Response> {
   }
 
   // Record unique viewer
+  const now = new Date().toISOString();
   const vKey = ObjectManager.buildKey("stories", "viewer-indexes", storyId, `${userId}.json`);
   try {
     await ctx.engine.objectManager.putJson(
       vKey,
       `${storyId}:${userId}`,
-      { storyId, viewerId: userId, viewedAt: new Date().toISOString() } satisfies StoryViewerData,
+      { storyId, viewerId: userId, viewedAt: now } satisfies StoryViewerData,
       { ifNoneMatch: "*" }
     );
+    await ctx.engine.indexManager.appendToShardedIndex(`stories/viewers/${storyId}`, {
+      id: userId,
+      key: vKey,
+      createdAt: now
+    });
     await ctx.engine.objectManager.updateJsonCas<StoryData>(sKey, (cur) => ({
       ...cur,
       viewerCount: cur.viewerCount + 1
@@ -356,6 +395,114 @@ export async function handleGetStory(ctx: RequestContext): Promise<Response> {
   }
 
   return jsonSuccess(rec.envelope.data, ctx.requestId);
+}
+
+export async function handleListComments(ctx: RequestContext): Promise<Response> {
+  await requireAuth(ctx);
+  const postId = ctx.params.postId!;
+  const cursor = ctx.url.searchParams.get("cursor");
+  const page = await ctx.engine.indexManager.paginateIndex(`comments/by-post/${postId}`, 50, cursor);
+  const comments: CommentData[] = [];
+  for (const item of page.items) {
+    const rec = await ctx.engine.objectManager.getJson<CommentData>(item.key);
+    if (rec && !rec.envelope.data.deletedAt) comments.push(rec.envelope.data);
+  }
+  return jsonSuccess({ comments, nextCursor: page.nextCursor, hasMore: page.hasMore }, ctx.requestId);
+}
+
+export async function handleSharePost(ctx: RequestContext): Promise<Response> {
+  await requireAuth(ctx);
+  const postId = ctx.params.postId!;
+  const updated = await ctx.engine.objectManager.updateJsonCas<PostData>(postKey(postId), (cur) => ({
+    ...cur,
+    shareCount: cur.shareCount + 1
+  }));
+  if (!updated) throw new HttpError(404, "POST_NOT_FOUND", "Post not found");
+  return jsonSuccess({ shared: true, shareCount: updated.envelope.data.shareCount }, ctx.requestId);
+}
+
+export async function handleBookmarkPost(ctx: RequestContext): Promise<Response> {
+  const { userId } = await requireAuth(ctx);
+  const postId = ctx.params.postId!;
+  const pKey = postKey(postId);
+  const postRec = await ctx.engine.objectManager.getJson<PostData>(pKey);
+  if (!postRec || postRec.envelope.data.deletedAt) {
+    throw new HttpError(404, "POST_NOT_FOUND", "Post not found");
+  }
+  await ctx.engine.indexManager.appendToShardedIndex(`bookmarks/by-user/${userId}`, {
+    id: postId,
+    key: pKey,
+    createdAt: new Date().toISOString()
+  });
+  const updated = await ctx.engine.objectManager.updateJsonCas<PostData>(pKey, (cur) => ({
+    ...cur,
+    bookmarkCount: cur.bookmarkCount + 1
+  }));
+  return jsonSuccess({ bookmarked: true, bookmarkCount: updated?.envelope.data.bookmarkCount ?? 1 }, ctx.requestId);
+}
+
+export async function handleListBookmarks(ctx: RequestContext): Promise<Response> {
+  const { userId } = await requireAuth(ctx);
+  const page = await ctx.engine.indexManager.paginateIndex(`bookmarks/by-user/${userId}`, 50, null, true);
+  const posts: PostData[] = [];
+  for (const item of page.items) {
+    const rec = await ctx.engine.objectManager.getJson<PostData>(item.key);
+    if (rec && !rec.envelope.data.deletedAt) posts.push(rec.envelope.data);
+  }
+  return jsonSuccess({ posts }, ctx.requestId);
+}
+
+export async function handleListStoryViewers(ctx: RequestContext): Promise<Response> {
+  const { userId } = await requireAuth(ctx);
+  const storyId = ctx.params.storyId!;
+  const rec = await ctx.engine.objectManager.getJson<StoryData>(storyKey(storyId));
+  if (!rec || rec.envelope.data.authorId !== userId) {
+    throw new HttpError(403, "FORBIDDEN", "Only the story author can inspect viewers");
+  }
+  const page = await ctx.engine.indexManager.paginateIndex(`stories/viewers/${storyId}`, 100);
+  const viewers: StoryViewerData[] = [];
+  for (const item of page.items) {
+    const v = await ctx.engine.objectManager.getJson<StoryViewerData>(item.key);
+    if (v) viewers.push(v.envelope.data);
+  }
+  return jsonSuccess({ viewers }, ctx.requestId);
+}
+
+export async function handleReplyStory(ctx: RequestContext): Promise<Response> {
+  const { userId } = await requireAuth(ctx);
+  const storyId = ctx.params.storyId!;
+  const rec = await ctx.engine.objectManager.getJson<StoryData>(storyKey(storyId));
+  if (!rec || rec.envelope.data.deletedAt || new Date(rec.envelope.data.expiresAt).getTime() <= Date.now()) {
+    throw new HttpError(404, "STORY_EXPIRED", "Story not found or expired");
+  }
+  const body = await parseJsonBody(ctx.request, z.object({ text: z.string().trim().min(1).max(1000) }));
+  const replyId = generateId("srp");
+  const reply = { replyId, storyId, senderId: userId, text: body.text, createdAt: new Date().toISOString() };
+  await ctx.engine.objectManager.putJson(
+    ObjectManager.buildKey("stories", "replies", storyId, `${replyId}.json`),
+    replyId,
+    reply
+  );
+  await createNotification(ctx.engine, {
+    recipientId: rec.envelope.data.authorId,
+    actorId: userId,
+    type: "STORY_REPLY",
+    title: "Story reply",
+    body: body.text.slice(0, 120),
+    entityId: storyId,
+    entityType: "STORY"
+  });
+  return jsonSuccess(reply, ctx.requestId, 201);
+}
+
+export async function handleReactStory(ctx: RequestContext): Promise<Response> {
+  const { userId } = await requireAuth(ctx);
+  const storyId = ctx.params.storyId!;
+  const body = await parseJsonBody(ctx.request, z.object({ emoji: z.string().trim().min(1).max(16) }));
+  const rKey = ObjectManager.buildKey("stories", "reactions", storyId, `${userId}.json`);
+  const reaction = { targetId: storyId, targetType: "STORY" as const, userId, emoji: body.emoji };
+  await ctx.engine.objectManager.putJson(rKey, `${storyId}:${userId}`, reaction);
+  return jsonSuccess(reaction, ctx.requestId);
 }
 
 export async function handleCreateReport(ctx: RequestContext): Promise<Response> {

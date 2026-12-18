@@ -28,6 +28,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.superapp.core.common.ByteFormatter
 import com.superapp.core.network.BucketSummaryDto
+import com.superapp.core.network.SessionDto
 import com.superapp.core.network.SuperAppApiService
 import com.superapp.core.security.EncryptedSessionStore
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -44,11 +45,23 @@ class SettingsViewModel @Inject constructor(
     private val _buckets = MutableStateFlow<List<BucketSummaryDto>>(emptyList())
     val buckets: StateFlow<List<BucketSummaryDto>> = _buckets
 
+    private val _sessions = MutableStateFlow<List<SessionDto>>(emptyList())
+    val sessions: StateFlow<List<SessionDto>> = _sessions
+
     fun loadStorage() {
         viewModelScope.launch {
             runCatching { api.getStorageStatus() }.onSuccess {
                 _buckets.value = it.data?.buckets ?: emptyList()
             }
+            runCatching { api.listSessions() }.onSuccess {
+                _sessions.value = it.data?.sessions ?: emptyList()
+            }
+        }
+    }
+
+    fun revokeSession(sessionId: String) {
+        viewModelScope.launch {
+            runCatching { api.revokeSession(sessionId) }.onSuccess { loadStorage() }
         }
     }
 
@@ -57,6 +70,15 @@ class SettingsViewModel @Inject constructor(
             runCatching { api.logout() }
             sessionStore.clearSession()
             onLoggedOut()
+        }
+    }
+
+    fun deleteAccount(onLoggedOut: () -> Unit) {
+        viewModelScope.launch {
+            runCatching { api.deleteMe() }.onSuccess {
+                sessionStore.clearSession()
+                onLoggedOut()
+            }
         }
     }
 }
@@ -68,6 +90,7 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val buckets by viewModel.buckets.collectAsState()
+    val sessions by viewModel.sessions.collectAsState()
     LaunchedEffect(Unit) { viewModel.loadStorage() }
 
     Scaffold(topBar = { TopAppBar(title = { Text("Storage & Settings") }) }) { padding ->
@@ -89,13 +112,32 @@ fun SettingsScreen(
                         }
                     }
                 }
+                item {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text("Active Sessions (${sessions.size})", style = MaterialTheme.typography.titleMedium)
+                }
+                items(sessions) { ses ->
+                    Card(onClick = { viewModel.revokeSession(ses.sessionId) }, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text("${ses.deviceName} (${ses.deviceId})", style = MaterialTheme.typography.titleSmall)
+                            Text("Last active: ${ses.lastActiveAt} · Tap to revoke", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
             }
             Button(
                 onClick = { viewModel.logout(onLoggedOut) },
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("Sign Out")
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Button(
+                onClick = { viewModel.deleteAccount(onLoggedOut) },
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Delete Account & R2 Data")
             }
         }
     }

@@ -317,3 +317,74 @@ data class NotificationDto(
 data class NotificationsPageDto(
     val notifications: List<NotificationDto>
 )
+
+@Serializable
+data class PasswordResetRequestDto(
+    val identifier: String,
+    val identifierType: String,
+    val recoveryCode: String,
+    val newPassword: String
+)
+
+@Serializable
+data class PasswordChangeRequestDto(
+    val currentPassword: String,
+    val newPassword: String
+)
+
+@Serializable
+data class SessionDto(
+    val sessionId: String,
+    val deviceId: String,
+    val deviceName: String,
+    val lastActiveAt: String
+)
+
+@Serializable
+data class SessionsPageDto(
+    val sessions: List<SessionDto>
+)
+
+@Serializable
+data class CreateGroupRequestDto(
+    val title: String,
+    val description: String? = null,
+    val participantIds: List<String> = emptyList()
+)
+
+@Serializable
+data class ShareLinkDto(
+    val shareToken: String,
+    val shareUrl: String
+)
+
+@Serializable
+data class CommentDto(
+    val commentId: String,
+    val postId: String,
+    val authorId: String,
+    val text: String
+)
+
+@Serializable
+data class CommentsPageDto(
+    val comments: List<CommentDto>
+)
+
+@Serializable
+data class CreateCommentRequestDto(
+    val text: String
+)
+
+@Serializable
+data class PlaylistDto(
+    val playlistId: String,
+    val title: String,
+    val mediaKind: String,
+    val mediaIds: List<String> = emptyList()
+)
+
+@Serializable
+data class PlaylistsPageDto(
+    val playlists: List<PlaylistDto>
+)

@@ -14,6 +14,7 @@ import { z } from "zod";
 import { requireAuth } from "../middleware/authMiddleware.js";
 import { jsonSuccess } from "../middleware/response.js";
 import { parseJsonBody } from "../middleware/validation.js";
+import { createNotification } from "../services/notificationHelper.js";
 import { HttpError, type RequestContext } from "../types.js";
 
 const addMemberSchema = z.object({
@@ -207,6 +208,19 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     createdAt: now
   });
 
+  for (const participantId of updatedConv!.envelope.data.participantIds) {
+    if (participantId === userId) continue;
+    await createNotification(ctx.engine, {
+      recipientId: participantId,
+      actorId: userId,
+      type: "NEW_MESSAGE",
+      title: updatedConv!.envelope.data.title ?? "New message",
+      body: body.text?.slice(0, 120) ?? "Sent an attachment",
+      entityId: chatId,
+      entityType: "CONVERSATION"
+    });
+  }
+
   return jsonSuccess(msg, ctx.requestId, 201);
 }
 
@@ -289,7 +303,7 @@ export async function handleCreateGroup(ctx: RequestContext): Promise<Response> 
       participantIds: z.array(z.string().min(4)).default([])
     })
   );
-  const uniqueMembers = Array.from(new Set([userId, ...raw.participantIds]));
+  const uniqueMembers = Array.from(new Set([userId, ...(raw.participantIds ?? [])]));
   const chatId = generateId("grp");
   const now = new Date().toISOString();
   const conv: ConversationData = {
@@ -308,6 +322,13 @@ export async function handleCreateGroup(ctx: RequestContext): Promise<Response> 
   };
   const cKey = conversationKey(chatId);
   await ctx.engine.objectManager.putJson(cKey, chatId, conv);
+  if (conv.inviteCode) {
+    await ctx.engine.objectManager.putJson(
+      ObjectManager.buildKey("messaging", "invites", `${conv.inviteCode}.json`),
+      conv.inviteCode,
+      { groupId: chatId }
+    );
+  }
   for (const memberId of uniqueMembers) {
     const part: ParticipantData = {
       conversationId: chatId,
@@ -360,7 +381,7 @@ export async function handleAddGroupMember(ctx: RequestContext): Promise<Respons
     {
       conversationId: groupId,
       userId: body.userId,
-      role: body.role,
+      role: body.role ?? "MEMBER",
       joinedAt: now,
       mutedUntil: null,
       lastReadSequence: 0
@@ -396,5 +417,124 @@ export async function handleRemoveGroupMember(ctx: RequestContext): Promise<Resp
   await ctx.engine.objectManager.deleteKey(participantKey(groupId, targetUserId));
   await ctx.engine.indexManager.removeFromShardedIndex(`chats/by-user/${targetUserId}`, groupId);
 
+  return jsonSuccess(updated!.envelope.data, ctx.requestId);
+}
+
+export async function handlePinMessage(ctx: RequestContext): Promise<Response> {
+  const { userId } = await requireAuth(ctx);
+  const chatId = ctx.params.chatId!;
+  await assertParticipant(ctx, chatId, userId);
+  const body = await parseJsonBody(ctx.request, z.object({ messageId: z.string().min(4) }));
+  const updated = await ctx.engine.objectManager.updateJsonCas<ConversationData>(
+    conversationKey(chatId),
+    (cur) => ({
+      ...cur,
+      pinnedMessageIds: cur.pinnedMessageIds.includes(body.messageId)
+        ? cur.pinnedMessageIds
+        : [...cur.pinnedMessageIds, body.messageId]
+    })
+  );
+  return jsonSuccess(updated!.envelope.data, ctx.requestId);
+}
+
+export async function handleUnpinMessage(ctx: RequestContext): Promise<Response> {
+  const { userId } = await requireAuth(ctx);
+  const chatId = ctx.params.chatId!;
+  const messageId = ctx.params.messageId!;
+  await assertParticipant(ctx, chatId, userId);
+  const updated = await ctx.engine.objectManager.updateJsonCas<ConversationData>(
+    conversationKey(chatId),
+    (cur) => ({
+      ...cur,
+      pinnedMessageIds: cur.pinnedMessageIds.filter((id) => id !== messageId)
+    })
+  );
+  return jsonSuccess(updated!.envelope.data, ctx.requestId);
+}
+
+export async function handleUpdateGroup(ctx: RequestContext): Promise<Response> {
+  const { userId } = await requireAuth(ctx);
+  const groupId = ctx.params.groupId!;
+  const { conversation, participant } = await assertParticipant(ctx, groupId, userId);
+  if (conversation.type !== "GROUP") {
+    throw new HttpError(400, "NOT_A_GROUP", "Not a group conversation");
+  }
+  if (participant.role !== "OWNER" && participant.role !== "ADMIN") {
+    throw new HttpError(403, "FORBIDDEN", "Only group admins can update group info");
+  }
+  const body = await parseJsonBody(
+    ctx.request,
+    z.object({
+      title: z.string().trim().min(1).max(100).optional(),
+      description: z.string().trim().max(500).nullable().optional(),
+      avatarObjectId: z.string().trim().min(4).nullable().optional()
+    })
+  );
+  const updated = await ctx.engine.objectManager.updateJsonCas<ConversationData>(
+    conversationKey(groupId),
+    (cur) => ({
+      ...cur,
+      title: body.title ?? cur.title,
+      description: body.description !== undefined ? body.description : cur.description,
+      avatarObjectId: body.avatarObjectId !== undefined ? body.avatarObjectId : cur.avatarObjectId
+    })
+  );
+  return jsonSuccess(updated!.envelope.data, ctx.requestId);
+}
+
+export async function handleJoinGroupByInvite(ctx: RequestContext): Promise<Response> {
+  const { userId } = await requireAuth(ctx);
+  const inviteCode = ctx.params.inviteCode!;
+  const inviteRec = await ctx.engine.objectManager.getJson<{ groupId: string }>(
+    ObjectManager.buildKey("messaging", "invites", `${inviteCode}.json`)
+  );
+  if (!inviteRec) throw new HttpError(404, "INVALID_INVITE", "Invite link is invalid");
+
+  const groupId = inviteRec.envelope.data.groupId;
+  const now = new Date().toISOString();
+  const updated = await ctx.engine.objectManager.updateJsonCas<ConversationData>(
+    conversationKey(groupId),
+    (cur) => ({
+      ...cur,
+      participantIds: cur.participantIds.includes(userId)
+        ? cur.participantIds
+        : [...cur.participantIds, userId]
+    })
+  );
+  await ctx.engine.objectManager.putJson(
+    participantKey(groupId, userId),
+    `${groupId}:${userId}`,
+    {
+      conversationId: groupId,
+      userId,
+      role: "MEMBER",
+      joinedAt: now,
+      mutedUntil: null,
+      lastReadSequence: 0
+    } satisfies ParticipantData
+  );
+  await ctx.engine.indexManager.appendToShardedIndex(`chats/by-user/${userId}`, {
+    id: groupId,
+    key: conversationKey(groupId),
+    createdAt: now
+  });
+  return jsonSuccess(updated!.envelope.data, ctx.requestId);
+}
+
+export async function handleMuteChat(ctx: RequestContext): Promise<Response> {
+  const { userId } = await requireAuth(ctx);
+  const chatId = ctx.params.chatId!;
+  await assertParticipant(ctx, chatId, userId);
+  const body = await parseJsonBody(
+    ctx.request,
+    z.object({ mutedUntil: z.string().nullable() })
+  );
+  const updated = await ctx.engine.objectManager.updateJsonCas<ParticipantData>(
+    participantKey(chatId, userId),
+    (cur) => ({
+      ...cur,
+      mutedUntil: body.mutedUntil
+    })
+  );
   return jsonSuccess(updated!.envelope.data, ctx.requestId);
 }

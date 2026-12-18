@@ -101,7 +101,10 @@ export class R2S3Client implements R2BucketClient {
     return fetch(url.toString(), {
       method,
       headers: signedHeaders,
-      body: method === "GET" || method === "HEAD" || method === "DELETE" ? undefined : payload
+      body:
+        method === "GET" || method === "HEAD" || method === "DELETE"
+          ? undefined
+          : (payload as BodyInit)
     });
   }
 

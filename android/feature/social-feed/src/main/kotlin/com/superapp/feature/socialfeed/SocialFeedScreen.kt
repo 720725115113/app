@@ -63,6 +63,12 @@ class SocialFeedViewModel @Inject constructor(
             runCatching { api.likePost(postId) }.onSuccess { loadFeed() }
         }
     }
+
+    fun bookmarkPost(postId: String) {
+        viewModelScope.launch {
+            runCatching { api.bookmarkPost(postId) }.onSuccess { loadFeed() }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -98,6 +104,12 @@ fun SocialFeedScreen(viewModel: SocialFeedViewModel = hiltViewModel()) {
                             Row {
                                 TextButton(onClick = { viewModel.likePost(post.postId) }) {
                                     Text("Like (${post.likeCount})")
+                                }
+                                TextButton(onClick = { viewModel.bookmarkPost(post.postId) }) {
+                                    Text("Bookmark")
+                                }
+                                TextButton(onClick = {}) {
+                                    Text("Comments (${post.commentCount})")
                                 }
                             }
                         }

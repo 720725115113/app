@@ -29,6 +29,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.superapp.core.network.LoginEmailRequestDto
 import com.superapp.core.network.LoginPhoneRequestDto
+import com.superapp.core.network.PasswordResetRequestDto
 import com.superapp.core.network.RegisterRequestDto
 import com.superapp.core.network.SuperAppApiService
 import com.superapp.core.security.EncryptedSessionStore
@@ -41,6 +42,7 @@ import javax.inject.Inject
 data class AuthUiState(
     val isLoading: Boolean = false,
     val error: String? = null,
+    val infoMessage: String? = null,
     val recoveryCodes: List<String>? = null
 )
 
@@ -112,6 +114,29 @@ class AuthViewModel @Inject constructor(
             }
         }
     }
+
+    fun resetPassword(usePhone: Boolean, identifier: String, recoveryCode: String, newPassword: String) {
+        viewModelScope.launch {
+            _uiState.value = AuthUiState(isLoading = true)
+            try {
+                val resp = api.resetPassword(
+                    PasswordResetRequestDto(
+                        identifier = identifier.trim(),
+                        identifierType = if (usePhone) "phone" else "email",
+                        recoveryCode = recoveryCode.trim(),
+                        newPassword = newPassword
+                    )
+                )
+                if (resp.success) {
+                    _uiState.value = AuthUiState(infoMessage = "Password reset successful. Sign in now.")
+                } else {
+                    _uiState.value = AuthUiState(error = resp.error?.message ?: "Reset failed")
+                }
+            } catch (t: Throwable) {
+                _uiState.value = AuthUiState(error = t.message ?: "Network error")
+            }
+        }
+    }
 }
 
 @Composable
@@ -121,11 +146,13 @@ fun AuthenticationScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     var isRegisterMode by remember { mutableStateOf(false) }
+    var isResetMode by remember { mutableStateOf(false) }
     var usePhone by remember { mutableStateOf(false) }
     var displayName by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var recoveryCode by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -134,7 +161,11 @@ fun AuthenticationScreen(
         verticalArrangement = Arrangement.Center
     ) {
         Text(
-            text = if (isRegisterMode) "Create Super App Account" else "Sign In",
+            text = when {
+                isResetMode -> "Reset Password (Recovery Code)"
+                isRegisterMode -> "Create Super App Account"
+                else -> "Sign In"
+            },
             style = MaterialTheme.typography.headlineMedium
         )
         Spacer(modifier = Modifier.height(16.dp))
@@ -154,7 +185,7 @@ fun AuthenticationScreen(
             return@Column
         }
 
-        if (isRegisterMode) {
+        if (isRegisterMode && !isResetMode) {
             OutlinedTextField(
                 value = displayName,
                 onValueChange = { displayName = it },
@@ -189,37 +220,66 @@ fun AuthenticationScreen(
             )
         }
 
+        if (isResetMode) {
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+                value = recoveryCode,
+                onValueChange = { recoveryCode = it },
+                label = { Text("Recovery Code (XXXX-XXXX-XXXX)") },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
         Spacer(modifier = Modifier.height(8.dp))
         OutlinedTextField(
             value = password,
             onValueChange = { password = it },
-            label = { Text("Password (8+ chars)") },
+            label = { Text(if (isResetMode) "New Password (8+ chars)" else "Password (8+ chars)") },
             visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth()
         )
 
-        if (state.error != null) {
+        state.error?.let {
             Spacer(modifier = Modifier.height(8.dp))
-            Text(state.error!!, color = MaterialTheme.colorScheme.error)
+            Text(it, color = MaterialTheme.colorScheme.error)
+        }
+        state.infoMessage?.let {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(it, color = MaterialTheme.colorScheme.primary)
         }
 
         Spacer(modifier = Modifier.height(16.dp))
         Button(
             onClick = {
-                if (isRegisterMode) {
-                    viewModel.register(displayName, email, phone, password, onAuthenticated)
-                } else {
-                    viewModel.login(usePhone, if (usePhone) phone else email, password, onAuthenticated)
+                when {
+                    isResetMode -> viewModel.resetPassword(usePhone, if (usePhone) phone else email, recoveryCode, password)
+                    isRegisterMode -> viewModel.register(displayName, email, phone, password, onAuthenticated)
+                    else -> viewModel.login(usePhone, if (usePhone) phone else email, password, onAuthenticated)
                 }
             },
             enabled = !state.isLoading,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text(if (state.isLoading) "Please wait..." else if (isRegisterMode) "Register" else "Sign In")
+            Text(
+                when {
+                    state.isLoading -> "Please wait..."
+                    isResetMode -> "Reset Password"
+                    isRegisterMode -> "Register"
+                    else -> "Sign In"
+                }
+            )
         }
 
-        TextButton(onClick = { isRegisterMode = !isRegisterMode }) {
-            Text(if (isRegisterMode) "Already have an account? Sign In" else "Need an account? Register")
+        Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+            TextButton(onClick = {
+                isResetMode = false
+                isRegisterMode = !isRegisterMode
+            }) {
+                Text(if (isRegisterMode) "Sign In" else "Register")
+            }
+            TextButton(onClick = { isResetMode = !isResetMode }) {
+                Text(if (isResetMode) "Back to Sign In" else "Forgot Password?")
+            }
         }
     }
 }

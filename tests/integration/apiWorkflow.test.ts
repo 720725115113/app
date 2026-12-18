@@ -199,9 +199,9 @@ describe("Super App API Integration Workflows", () => {
     expect(listB.status).toBe(200);
     expect(listB.json.data.messages[0].text).toBe("Hey Bob!");
 
-    // 7. Follow + Social Post + Feed
+    // 7. Follow + Social Post + Comments + Bookmark + Feed
     await reqJson(app, env, "POST", `/v1/users/${userAId}/follow`, {}, tokenB);
-    await reqJson(
+    const postRes = await reqJson(
       app,
       env,
       "POST",
@@ -209,8 +209,125 @@ describe("Super App API Integration Workflows", () => {
       { visibility: "PUBLIC", caption: "Hello R2 Super App!" },
       tokenA
     );
+    const postId = postRes.json.data.postId as string;
+    await reqJson(app, env, "POST", `/v1/posts/${postId}/likes`, {}, tokenB);
+    await reqJson(app, env, "POST", `/v1/posts/${postId}/comments`, { text: "Nice!" }, tokenB);
+    await reqJson(app, env, "POST", `/v1/posts/${postId}/bookmark`, {}, tokenB);
+
     const feedB = await reqJson(app, env, "GET", "/v1/feed", undefined, tokenB);
     expect(feedB.status).toBe(200);
     expect(feedB.json.data.posts.length).toBeGreaterThan(0);
+
+    const bookmarksB = await reqJson(app, env, "GET", "/v1/bookmarks", undefined, tokenB);
+    expect(bookmarksB.json.data.posts.length).toBe(1);
+
+    // 8. Pin message + Group creation & Invite Join
+    const msgId = msgRes.json.data.messageId as string;
+    const pinRes = await reqJson(app, env, "POST", `/v1/chats/${chatId}/pin`, { messageId: msgId }, tokenA);
+    expect(pinRes.json.data.pinnedMessageIds).toContain(msgId);
+
+    const grpRes = await reqJson(app, env, "POST", "/v1/groups", { title: "Builders" }, tokenA);
+    expect(grpRes.status).toBe(201);
+    const inviteCode = grpRes.json.data.inviteCode as string;
+    const joinGrp = await reqJson(app, env, "POST", `/v1/groups/join/${inviteCode}`, {}, tokenB);
+    expect(joinGrp.status).toBe(200);
+    expect(joinGrp.json.data.participantIds).toContain(userBId);
+
+    // 9. Catalog + Playlist + Watch History + Drive Folder + Share Link
+    await reqJson(
+      app,
+      env,
+      "POST",
+      "/v1/media/catalog",
+      { objectId: init1.json.data.objectId, mediaKind: "VIDEO", title: "Demo Clip", visibility: "PUBLIC" },
+      tokenA
+    );
+    const searchCat = await reqJson(app, env, "GET", "/v1/media/catalog?q=demo", undefined, tokenB);
+    expect(searchCat.json.data.items.length).toBe(1);
+
+    const ply = await reqJson(
+      app,
+      env,
+      "POST",
+      "/v1/playlists",
+      { title: "Watch Later", mediaKind: "VIDEO", isFavorites: false },
+      tokenA
+    );
+    await reqJson(
+      app,
+      env,
+      "POST",
+      `/v1/playlists/${ply.json.data.playlistId}/items`,
+      { mediaId: init1.json.data.objectId },
+      tokenA
+    );
+    await reqJson(
+      app,
+      env,
+      "POST",
+      `/v1/media/${init1.json.data.objectId}/progress`,
+      { positionMs: 5000, durationMs: 10000, completed: false },
+      tokenA
+    );
+    const hist = await reqJson(app, env, "GET", "/v1/media/history", undefined, tokenA);
+    expect(hist.json.data.history.length).toBe(1);
+
+    const fld = await reqJson(app, env, "POST", "/v1/drive/folders", { name: "Work" }, tokenA);
+    expect(fld.status).toBe(201);
+    const shareRes = await reqJson(app, env, "POST", `/v1/media/${init1.json.data.objectId}/share`, {}, tokenA);
+    const shareToken = shareRes.json.data.shareToken as string;
+    const sharedDl = await reqJson(
+      app,
+      env,
+      "GET",
+      `/v1/media/${init1.json.data.objectId}/download?shareToken=${encodeURIComponent(shareToken)}`,
+      undefined,
+      tokenB
+    );
+    expect(sharedDl.status).toBe(200);
+
+    // 10. Stories + Viewers + Reply + Calls + Notifications + Data Export + Recovery Reset
+    const storyRes = await reqJson(
+      app,
+      env,
+      "POST",
+      "/v1/stories",
+      { mediaObjectId: init1.json.data.objectId, mediaKind: "VIDEO", caption: "24h!" },
+      tokenA
+    );
+    const storyId = storyRes.json.data.storyId as string;
+    await reqJson(app, env, "GET", `/v1/stories/${storyId}`, undefined, tokenB);
+    await reqJson(app, env, "POST", `/v1/stories/${storyId}/reply`, { text: "Cool!" }, tokenB);
+    const viewers = await reqJson(app, env, "GET", `/v1/stories/${storyId}/viewers`, undefined, tokenA);
+    expect(viewers.json.data.viewers.length).toBe(1);
+
+    const callStart = await reqJson(
+      app,
+      env,
+      "POST",
+      "/v1/calls",
+      { calleeIds: [userBId], callType: "VIDEO" },
+      tokenA
+    );
+    expect(callStart.status).toBe(201);
+    const callId = callStart.json.data.call.callId as string;
+    await reqJson(app, env, "POST", `/v1/calls/${callId}/join`, {}, tokenB);
+    await reqJson(app, env, "POST", `/v1/calls/${callId}/end`, {}, tokenA);
+
+    const notifsA = await reqJson(app, env, "GET", "/v1/notifications", undefined, tokenA);
+    expect(notifsA.json.data.notifications.length).toBeGreaterThan(0);
+
+    const exportA = await reqJson(app, env, "GET", "/v1/users/me/export", undefined, tokenA);
+    expect(exportA.status).toBe(200);
+
+    // Password reset via issued recovery code
+    const recoveryCode = regA.json.data.recoveryCodes[0] as string;
+    const resetRes = await reqJson(app, env, "POST", "/v1/auth/password/reset", {
+      identifier: "alice@example.com",
+      identifierType: "email",
+      recoveryCode,
+      newPassword: "NewPassword456!"
+    });
+    expect(resetRes.status).toBe(200);
   });
 });

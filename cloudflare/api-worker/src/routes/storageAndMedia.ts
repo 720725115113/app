@@ -4,6 +4,7 @@ import {
   uploadInitSchema,
   type DriveFolderData,
   type MediaRecordData,
+  type PlaylistData,
   type StorageObjectMetadataData,
   type StreamAuthorizationResponse,
   type UserProfileData,
@@ -15,6 +16,7 @@ import { requireAuth } from "../middleware/authMiddleware.js";
 import { jsonSuccess } from "../middleware/response.js";
 import { parseJsonBody } from "../middleware/validation.js";
 import { AuthService } from "../services/authService.js";
+import { createNotification } from "../services/notificationHelper.js";
 import { signJwt } from "../services/securityService.js";
 import { HttpError, type RequestContext } from "../types.js";
 
@@ -94,6 +96,16 @@ export async function handleUploadComplete(ctx: RequestContext): Promise<Respons
       storageUsedBytes: cur.storageUsedBytes + meta.sizeBytes
     })
   );
+
+  await createNotification(ctx.engine, {
+    recipientId: userId,
+    actorId: null,
+    type: "UPLOAD_COMPLETE",
+    title: "Upload complete",
+    body: `${meta.fileName} stored in ${meta.accountId}/${meta.bucketName}`,
+    entityId: meta.objectId,
+    entityType: "MEDIA"
+  });
 
   return jsonSuccess(meta, ctx.requestId);
 }
@@ -204,7 +216,7 @@ export async function handleStreamMedia(ctx: RequestContext): Promise<Response> 
     if (obj.contentRange) {
       headers["content-range"] = obj.contentRange;
     }
-    return new Response(obj.body, { status: obj.status, headers });
+    return new Response(obj.body as BodyInit, { status: obj.status, headers });
   }
 
   // Otherwise return stream authorization descriptors for Direct Range + HLS
@@ -270,7 +282,7 @@ export async function handleServeHlsAsset(ctx: RequestContext): Promise<Response
   const contentType = cleanAsset.endsWith(".m3u8")
     ? "application/vnd.apple.mpegurl"
     : "video/mp2t";
-  return new Response(obj.body, {
+  return new Response(obj.body as BodyInit, {
     status: 200,
     headers: {
       "content-type": contentType,
@@ -461,11 +473,23 @@ export async function handleRegisterMediaCatalog(ctx: RequestContext): Promise<R
     hlsMasterKey: null,
     hlsVariants: [],
     transcodeStatus: "NONE",
-    visibility: body.visibility,
+    visibility: body.visibility ?? "PRIVATE",
     viewCount: 0
   };
   const key = ObjectManager.buildKey("media", "catalog", `${body.objectId}.json`);
   await ctx.engine.objectManager.putJson(key, body.objectId, record);
+  await ctx.engine.indexManager.appendToShardedIndex("media/catalog", {
+    id: body.objectId,
+    key,
+    createdAt: new Date().toISOString(),
+    meta: {
+      mediaKind: record.mediaKind,
+      title: record.title,
+      artist: record.artist,
+      ownerId: userId,
+      visibility: record.visibility
+    }
+  });
   return jsonSuccess(record, ctx.requestId, 201);
 }
 
@@ -473,15 +497,167 @@ export async function handleSaveWatchProgress(ctx: RequestContext): Promise<Resp
   const { userId } = await requireAuth(ctx);
   const mediaId = ctx.params.mediaId!;
   const body = await parseJsonBody(ctx.request, watchProgressSchema);
+  const now = new Date().toISOString();
   const progress: WatchProgressData = {
     userId,
     mediaId,
     positionMs: body.positionMs,
     durationMs: body.durationMs,
     completed: body.completed,
-    updatedAt: new Date().toISOString()
+    updatedAt: now
   };
   const key = ObjectManager.buildKey("media", "progress", userId, `${mediaId}.json`);
   await ctx.engine.objectManager.putJson(key, `${userId}:${mediaId}`, progress);
+  await ctx.engine.indexManager.appendToShardedIndex(`media/history/${userId}`, {
+    id: mediaId,
+    key,
+    createdAt: now
+  });
   return jsonSuccess(progress, ctx.requestId);
+}
+
+export async function handleGetWatchHistory(ctx: RequestContext): Promise<Response> {
+  const { userId } = await requireAuth(ctx);
+  const cursor = ctx.url.searchParams.get("cursor");
+  const page = await ctx.engine.indexManager.paginateIndex(`media/history/${userId}`, 30, cursor, true);
+  const history: WatchProgressData[] = [];
+  for (const item of page.items) {
+    const rec = await ctx.engine.objectManager.getJson<WatchProgressData>(item.key);
+    if (rec) history.push(rec.envelope.data);
+  }
+  return jsonSuccess({ history, nextCursor: page.nextCursor, hasMore: page.hasMore }, ctx.requestId);
+}
+
+export async function handleSearchMediaCatalog(ctx: RequestContext): Promise<Response> {
+  const { userId } = await requireAuth(ctx);
+  const q = (ctx.url.searchParams.get("q") ?? "").trim().toLowerCase();
+  const kind = ctx.url.searchParams.get("kind");
+  const cursor = ctx.url.searchParams.get("cursor");
+  const page = await ctx.engine.indexManager.paginateIndex("media/catalog", 50, cursor, true);
+  const items: MediaRecordData[] = [];
+  for (const entry of page.items) {
+    const rec = await ctx.engine.objectManager.getJson<MediaRecordData>(entry.key);
+    if (!rec) continue;
+    const d = rec.envelope.data;
+    if (d.visibility === "PRIVATE" && d.ownerId !== userId) continue;
+    if (kind && d.mediaKind !== kind) continue;
+    if (q) {
+      const hay = `${d.title} ${d.artist ?? ""} ${d.album ?? ""}`.toLowerCase();
+      if (!hay.includes(q)) continue;
+    }
+    items.push(d);
+  }
+  return jsonSuccess({ items, nextCursor: page.nextCursor, hasMore: page.hasMore }, ctx.requestId);
+}
+
+export async function handleCreatePlaylist(ctx: RequestContext): Promise<Response> {
+  const { userId } = await requireAuth(ctx);
+  const body = await parseJsonBody(
+    ctx.request,
+    z.object({
+      title: z.string().trim().min(1).max(120),
+      mediaKind: z.enum(["VIDEO", "MUSIC"]),
+      isFavorites: z.boolean().default(false)
+    })
+  );
+  const playlistId = generateId("ply");
+  const playlist: PlaylistData = {
+    playlistId,
+    ownerId: userId,
+    title: body.title,
+    mediaKind: body.mediaKind,
+    mediaIds: [],
+    isFavorites: body.isFavorites ?? false
+  };
+  const key = ObjectManager.buildKey("media", "playlists", `${playlistId}.json`);
+  await ctx.engine.objectManager.putJson(key, playlistId, playlist);
+  await ctx.engine.indexManager.appendToShardedIndex(`playlists/by-user/${userId}`, {
+    id: playlistId,
+    key,
+    createdAt: new Date().toISOString()
+  });
+  return jsonSuccess(playlist, ctx.requestId, 201);
+}
+
+export async function handleListPlaylists(ctx: RequestContext): Promise<Response> {
+  const { userId } = await requireAuth(ctx);
+  const page = await ctx.engine.indexManager.paginateIndex(`playlists/by-user/${userId}`, 50);
+  const playlists: PlaylistData[] = [];
+  for (const item of page.items) {
+    const rec = await ctx.engine.objectManager.getJson<PlaylistData>(item.key);
+    if (rec) playlists.push(rec.envelope.data);
+  }
+  return jsonSuccess({ playlists }, ctx.requestId);
+}
+
+export async function handleAddPlaylistItem(ctx: RequestContext): Promise<Response> {
+  const { userId } = await requireAuth(ctx);
+  const playlistId = ctx.params.playlistId!;
+  const body = await parseJsonBody(ctx.request, z.object({ mediaId: z.string().min(4) }));
+  const key = ObjectManager.buildKey("media", "playlists", `${playlistId}.json`);
+  const existing = await ctx.engine.objectManager.getJson<PlaylistData>(key);
+  if (!existing || existing.envelope.data.ownerId !== userId) {
+    throw new HttpError(404, "PLAYLIST_NOT_FOUND", "Playlist not found");
+  }
+  const updated = await ctx.engine.objectManager.updateJsonCas<PlaylistData>(key, (cur) => ({
+    ...cur,
+    mediaIds: cur.mediaIds.includes(body.mediaId) ? cur.mediaIds : [...cur.mediaIds, body.mediaId]
+  }));
+  return jsonSuccess(updated!.envelope.data, ctx.requestId);
+}
+
+export async function handleRemovePlaylistItem(ctx: RequestContext): Promise<Response> {
+  const { userId } = await requireAuth(ctx);
+  const playlistId = ctx.params.playlistId!;
+  const mediaId = ctx.params.mediaId!;
+  const key = ObjectManager.buildKey("media", "playlists", `${playlistId}.json`);
+  const existing = await ctx.engine.objectManager.getJson<PlaylistData>(key);
+  if (!existing || existing.envelope.data.ownerId !== userId) {
+    throw new HttpError(404, "PLAYLIST_NOT_FOUND", "Playlist not found");
+  }
+  const updated = await ctx.engine.objectManager.updateJsonCas<PlaylistData>(key, (cur) => ({
+    ...cur,
+    mediaIds: cur.mediaIds.filter((id) => id !== mediaId)
+  }));
+  return jsonSuccess(updated!.envelope.data, ctx.requestId);
+}
+
+export async function handleListDriveFolders(ctx: RequestContext): Promise<Response> {
+  const { userId } = await requireAuth(ctx);
+  const page = await ctx.engine.indexManager.paginateIndex(`folders/by-owner/${userId}`, 100);
+  const folders: DriveFolderData[] = [];
+  for (const item of page.items) {
+    const rec = await ctx.engine.objectManager.getJson<DriveFolderData>(item.key);
+    if (rec && !rec.envelope.data.trashedAt) folders.push(rec.envelope.data);
+  }
+  return jsonSuccess({ folders }, ctx.requestId);
+}
+
+export async function handleDeleteDriveFolder(ctx: RequestContext): Promise<Response> {
+  const { userId } = await requireAuth(ctx);
+  const folderId = ctx.params.folderId!;
+  const key = ObjectManager.buildKey("media", "folders", `${folderId}.json`);
+  const rec = await ctx.engine.objectManager.getJson<DriveFolderData>(key);
+  if (!rec || rec.envelope.data.ownerId !== userId) {
+    throw new HttpError(404, "FOLDER_NOT_FOUND", "Folder not found");
+  }
+  await ctx.engine.objectManager.deleteKey(key);
+  await ctx.engine.indexManager.removeFromShardedIndex(`folders/by-owner/${userId}`, folderId);
+  return jsonSuccess({ deleted: true, folderId }, ctx.requestId);
+}
+
+export async function handleReconcileStorage(ctx: RequestContext): Promise<Response> {
+  await requireAuth(ctx);
+  const deleteOrphans = ctx.url.searchParams.get("deleteOrphans") === "true";
+  const reports = [];
+  for (const entry of ctx.engine.accountManager.getEnabled()) {
+    reports.push(
+      await ctx.engine.recoveryManager.reconcileBucket(
+        entry.config.accountId,
+        entry.config.bucketName,
+        deleteOrphans
+      )
+    );
+  }
+  return jsonSuccess({ reports }, ctx.requestId);
 }

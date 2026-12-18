@@ -92,4 +92,40 @@ interface SuperAppApiService {
 
     @PATCH("v1/notifications/{notificationId}")
     suspend fun markNotificationRead(@Path("notificationId") id: String): ApiResponseDto<NotificationDto>
+
+    @POST("v1/auth/password/reset")
+    suspend fun resetPassword(@Body request: PasswordResetRequestDto): ApiResponseDto<Map<String, Boolean>>
+
+    @POST("v1/auth/password/change")
+    suspend fun changePassword(@Body request: PasswordChangeRequestDto): ApiResponseDto<Map<String, Boolean>>
+
+    @GET("v1/users/me/sessions")
+    suspend fun listSessions(): ApiResponseDto<SessionsPageDto>
+
+    @DELETE("v1/users/me/sessions/{sessionId}")
+    suspend fun revokeSession(@Path("sessionId") sessionId: String): ApiResponseDto<Map<String, Boolean>>
+
+    @POST("v1/groups")
+    suspend fun createGroup(@Body request: CreateGroupRequestDto): ApiResponseDto<ConversationDto>
+
+    @POST("v1/groups/join/{inviteCode}")
+    suspend fun joinGroupByInvite(@Path("inviteCode") inviteCode: String): ApiResponseDto<ConversationDto>
+
+    @POST("v1/media/{mediaId}/share")
+    suspend fun createShareLink(@Path("mediaId") mediaId: String): ApiResponseDto<ShareLinkDto>
+
+    @GET("v1/posts/{postId}/comments")
+    suspend fun listComments(@Path("postId") postId: String): ApiResponseDto<CommentsPageDto>
+
+    @POST("v1/posts/{postId}/comments")
+    suspend fun addComment(
+        @Path("postId") postId: String,
+        @Body request: CreateCommentRequestDto
+    ): ApiResponseDto<CommentDto>
+
+    @POST("v1/posts/{postId}/bookmark")
+    suspend fun bookmarkPost(@Path("postId") postId: String): ApiResponseDto<Map<String, Boolean>>
+
+    @GET("v1/playlists")
+    suspend fun listPlaylists(): ApiResponseDto<PlaylistsPageDto>
 }

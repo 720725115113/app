@@ -111,7 +111,7 @@ export class BucketManager {
     accountId: string,
     bucketName: string,
     mutate: (current: BucketManifestData) => BucketManifestData,
-    maxRetries = 6
+    maxRetries = 16
   ): Promise<LoadedBucketManifest> {
     const entry = this.accountManager.getEntry(accountId, bucketName);
     for (let attempt = 0; attempt < maxRetries; attempt++) {

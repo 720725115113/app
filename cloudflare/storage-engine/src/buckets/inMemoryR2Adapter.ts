@@ -53,6 +53,7 @@ export class InMemoryR2Adapter implements R2BucketClient {
   ): Promise<PutObjectResult> {
     this.assertAvailable();
     const bytes = typeof body === "string" ? new TextEncoder().encode(body) : new Uint8Array(body);
+    const etag = (await sha256Hex(bytes)).slice(0, 32);
     const existing = this.store.get(key);
 
     if (options?.ifNoneMatch === "*" && existing) {
@@ -70,7 +71,6 @@ export class InMemoryR2Adapter implements R2BucketClient {
       }
     }
 
-    const etag = (await sha256Hex(bytes)).slice(0, 32);
     this.store.set(key, {
       body: bytes,
       etag,

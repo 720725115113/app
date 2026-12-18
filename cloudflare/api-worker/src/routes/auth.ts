@@ -193,3 +193,50 @@ export async function handleBlockUser(ctx: RequestContext): Promise<Response> {
   );
   return jsonSuccess({ blockedUserIds: updated?.envelope.data.blockedUserIds ?? [] }, ctx.requestId);
 }
+
+export async function handleUnblockUser(ctx: RequestContext): Promise<Response> {
+  const { userId } = await requireAuth(ctx);
+  const targetId = ctx.params.userId!;
+  const updated = await ctx.engine.objectManager.updateJsonCas<UserProfileData>(
+    AuthService.profileKey(userId),
+    (cur) => ({
+      ...cur,
+      blockedUserIds: cur.blockedUserIds.filter((id) => id !== targetId)
+    })
+  );
+  return jsonSuccess({ blockedUserIds: updated?.envelope.data.blockedUserIds ?? [] }, ctx.requestId);
+}
+
+export async function handleRevokeSession(ctx: RequestContext): Promise<Response> {
+  const { userId } = await requireAuth(ctx);
+  const targetSessionId = ctx.params.sessionId!;
+  const sesRec = await ctx.engine.objectManager.getJson<SessionData>(
+    AuthService.sessionKey(targetSessionId)
+  );
+  if (!sesRec || sesRec.envelope.data.userId !== userId) {
+    throw new HttpError(404, "SESSION_NOT_FOUND", "Session not found");
+  }
+  await makeAuthService(ctx).logout(targetSessionId);
+  return jsonSuccess({ revoked: true, sessionId: targetSessionId }, ctx.requestId);
+}
+
+export async function handleExportMyData(ctx: RequestContext): Promise<Response> {
+  const { userId } = await requireAuth(ctx);
+  const profile = await ctx.engine.objectManager.getJson<UserProfileData>(
+    AuthService.profileKey(userId)
+  );
+  const mediaPage = await ctx.engine.indexManager.paginateIndex(`media/by-owner/${userId}`, 200);
+  const postsPage = await ctx.engine.indexManager.paginateIndex(`posts/by-user/${userId}`, 200);
+  const chatsPage = await ctx.engine.indexManager.paginateIndex(`chats/by-user/${userId}`, 200);
+
+  return jsonSuccess(
+    {
+      exportedAt: new Date().toISOString(),
+      profile: profile?.envelope.data ?? null,
+      mediaObjects: mediaPage.items,
+      posts: postsPage.items,
+      conversations: chatsPage.items
+    },
+    ctx.requestId
+  );
+}

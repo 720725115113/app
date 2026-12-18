@@ -67,16 +67,22 @@ addRoute("GET", "/v1/users/me", authRoutes.handleGetMe);
 addRoute("PATCH", "/v1/users/me", authRoutes.handleUpdateMe);
 addRoute("DELETE", "/v1/users/me", authRoutes.handleDeleteMe);
 addRoute("GET", "/v1/users/me/sessions", authRoutes.handleListSessions);
+addRoute("DELETE", "/v1/users/me/sessions/:sessionId", authRoutes.handleRevokeSession);
+addRoute("GET", "/v1/users/me/export", authRoutes.handleExportMyData);
 addRoute("GET", "/v1/users/:userId", authRoutes.handleGetUser);
 addRoute("POST", "/v1/users/:userId/block", authRoutes.handleBlockUser);
+addRoute("DELETE", "/v1/users/:userId/block", authRoutes.handleUnblockUser);
 
 // Storage, Cloud Drive & Media
 addRoute("GET", "/v1/storage/status", storageRoutes.handleStorageStatus);
 addRoute("GET", "/v1/storage/accounts", storageRoutes.handleStorageAccounts);
+addRoute("POST", "/v1/storage/reconcile", storageRoutes.handleReconcileStorage);
 addRoute("POST", "/v1/media/upload/init", storageRoutes.handleUploadInit);
 addRoute("POST", "/v1/media/upload/complete", storageRoutes.handleUploadComplete);
 addRoute("POST", "/v1/media/upload/cancel", storageRoutes.handleUploadCancel);
 addRoute("POST", "/v1/media/catalog", storageRoutes.handleRegisterMediaCatalog);
+addRoute("GET", "/v1/media/catalog", storageRoutes.handleSearchMediaCatalog);
+addRoute("GET", "/v1/media/history", storageRoutes.handleGetWatchHistory);
 addRoute("GET", "/v1/media/:mediaId", storageRoutes.handleGetMedia);
 addRoute("DELETE", "/v1/media/:mediaId", storageRoutes.handleDeleteMedia);
 addRoute("POST", "/v1/media/:mediaId/restore", storageRoutes.handleRestoreMedia);
@@ -86,8 +92,14 @@ addRoute("GET", "/v1/media/:mediaId/download", storageRoutes.handleDownloadMedia
 addRoute("POST", "/v1/media/:mediaId/transcode", storageRoutes.handleTriggerTranscode);
 addRoute("POST", "/v1/media/:mediaId/progress", storageRoutes.handleSaveWatchProgress);
 addRoute("POST", "/v1/media/:mediaId/share", storageRoutes.handleCreateShareLink);
+addRoute("GET", "/v1/playlists", storageRoutes.handleListPlaylists);
+addRoute("POST", "/v1/playlists", storageRoutes.handleCreatePlaylist);
+addRoute("POST", "/v1/playlists/:playlistId/items", storageRoutes.handleAddPlaylistItem);
+addRoute("DELETE", "/v1/playlists/:playlistId/items/:mediaId", storageRoutes.handleRemovePlaylistItem);
 addRoute("GET", "/v1/drive/files", storageRoutes.handleListDriveFiles);
+addRoute("GET", "/v1/drive/folders", storageRoutes.handleListDriveFolders);
 addRoute("POST", "/v1/drive/folders", storageRoutes.handleCreateDriveFolder);
+addRoute("DELETE", "/v1/drive/folders/:folderId", storageRoutes.handleDeleteDriveFolder);
 addRoute("PATCH", "/v1/drive/files/:mediaId", storageRoutes.handleUpdateDriveFile);
 
 // Chat & Groups
@@ -99,7 +111,12 @@ addRoute("POST", "/v1/chats/:chatId/messages", chatRoutes.handleSendMessage);
 addRoute("PATCH", "/v1/chats/:chatId/messages/:messageId", chatRoutes.handleEditMessage);
 addRoute("DELETE", "/v1/chats/:chatId/messages/:messageId", chatRoutes.handleDeleteMessage);
 addRoute("POST", "/v1/chats/:chatId/receipts", chatRoutes.handleMessageReceipt);
+addRoute("POST", "/v1/chats/:chatId/pin", chatRoutes.handlePinMessage);
+addRoute("DELETE", "/v1/chats/:chatId/pin/:messageId", chatRoutes.handleUnpinMessage);
+addRoute("POST", "/v1/chats/:chatId/mute", chatRoutes.handleMuteChat);
 addRoute("POST", "/v1/groups", chatRoutes.handleCreateGroup);
+addRoute("PATCH", "/v1/groups/:groupId", chatRoutes.handleUpdateGroup);
+addRoute("POST", "/v1/groups/join/:inviteCode", chatRoutes.handleJoinGroupByInvite);
 addRoute("POST", "/v1/groups/:groupId/members", chatRoutes.handleAddGroupMember);
 addRoute("DELETE", "/v1/groups/:groupId/members/:userId", chatRoutes.handleRemoveGroupMember);
 
@@ -109,12 +126,19 @@ addRoute("POST", "/v1/posts", socialRoutes.handleCreatePost);
 addRoute("GET", "/v1/posts/:postId", socialRoutes.handleGetPost);
 addRoute("DELETE", "/v1/posts/:postId", socialRoutes.handleDeletePost);
 addRoute("POST", "/v1/posts/:postId/likes", socialRoutes.handleLikePost);
+addRoute("GET", "/v1/posts/:postId/comments", socialRoutes.handleListComments);
 addRoute("POST", "/v1/posts/:postId/comments", socialRoutes.handleCommentPost);
+addRoute("POST", "/v1/posts/:postId/share", socialRoutes.handleSharePost);
+addRoute("POST", "/v1/posts/:postId/bookmark", socialRoutes.handleBookmarkPost);
+addRoute("GET", "/v1/bookmarks", socialRoutes.handleListBookmarks);
 addRoute("POST", "/v1/users/:userId/follow", socialRoutes.handleFollowUser);
 addRoute("DELETE", "/v1/users/:userId/follow", socialRoutes.handleUnfollowUser);
 addRoute("POST", "/v1/stories", socialRoutes.handleCreateStory);
 addRoute("GET", "/v1/stories", socialRoutes.handleListStories);
 addRoute("GET", "/v1/stories/:storyId", socialRoutes.handleGetStory);
+addRoute("GET", "/v1/stories/:storyId/viewers", socialRoutes.handleListStoryViewers);
+addRoute("POST", "/v1/stories/:storyId/reply", socialRoutes.handleReplyStory);
+addRoute("POST", "/v1/stories/:storyId/react", socialRoutes.handleReactStory);
 addRoute("POST", "/v1/reports", socialRoutes.handleCreateReport);
 
 // Calls & Notifications
