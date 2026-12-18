@@ -210,8 +210,9 @@ fun GroupsScreen(
     LaunchedEffect(Unit) { viewModel.loadGroups() }
 
     val filtered = remember(groups, searchQuery) {
-        if (searchQuery.isBlank()) groups
-        else groups.filter {
+        val unique = groups.distinctBy { it.conversationId }
+        if (searchQuery.isBlank()) unique
+        else unique.filter {
             (it.title ?: "").contains(searchQuery, ignoreCase = true)
         }
     }

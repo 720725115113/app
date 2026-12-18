@@ -41,8 +41,10 @@ class RealtimeWebSocketClient @Inject constructor(
     private val json: Json
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lock = Any()
     private var webSocket: WebSocket? = null
     private var heartbeatJob: Job? = null
+    private var isConnecting = false
     private var lastBaseUrl: String = BuildConfig.API_BASE_URL.replace("https://", "wss://")
 
     private val _incomingEvents = MutableSharedFlow<String>(extraBufferCapacity = 64)
@@ -55,53 +57,71 @@ class RealtimeWebSocketClient @Inject constructor(
     val isConnected: StateFlow<Boolean> = _isConnected
 
     fun connect(realtimeBaseUrl: String = BuildConfig.API_BASE_URL.replace("https://", "wss://")) {
-        lastBaseUrl = realtimeBaseUrl
-        if (_isConnected.value && webSocket != null) return
-        val token = sessionStore.getAccessToken() ?: return
-        val req = Request.Builder()
-            .url("${realtimeBaseUrl.trimEnd('/')}/v1/realtime?token=$token")
-            .build()
-        webSocket = okHttpClient.newWebSocket(
-            req,
-            object : WebSocketListener() {
-                override fun onOpen(webSocket: WebSocket, response: Response) {
-                    _isConnected.value = true
-                    startHeartbeat()
-                }
-
-                override fun onMessage(webSocket: WebSocket, text: String) {
-                    _incomingEvents.tryEmit(text)
-                    runCatching {
-                        val obj = json.parseToJsonElement(text).jsonObject
-                        val type = obj["type"]?.jsonPrimitive?.contentOrNull ?: return@runCatching
-                        _parsedEvents.tryEmit(
-                            RealtimeWsParsedEvent(
-                                type = type,
-                                conversationId = obj["conversationId"]?.jsonPrimitive?.contentOrNull,
-                                userId = obj["userId"]?.jsonPrimitive?.contentOrNull,
-                                isTyping = obj["isTyping"]?.jsonPrimitive?.booleanOrNull == true
-                            )
-                        )
+        synchronized(lock) {
+            lastBaseUrl = realtimeBaseUrl
+            if ((_isConnected.value || isConnecting) && webSocket != null) return
+            val token = sessionStore.getAccessToken() ?: return
+            isConnecting = true
+            val req = Request.Builder()
+                .url("${realtimeBaseUrl.trimEnd('/')}/v1/realtime?token=$token")
+                .build()
+            webSocket = okHttpClient.newWebSocket(
+                req,
+                object : WebSocketListener() {
+                    override fun onOpen(webSocket: WebSocket, response: Response) {
+                        synchronized(lock) {
+                            isConnecting = false
+                        }
+                        _isConnected.value = true
+                        startHeartbeat()
                     }
-                }
 
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    _isConnected.value = false
-                    heartbeatJob?.cancel()
-                }
+                    override fun onMessage(webSocket: WebSocket, text: String) {
+                        _incomingEvents.tryEmit(text)
+                        runCatching {
+                            val obj = json.parseToJsonElement(text).jsonObject
+                            val type = obj["type"]?.jsonPrimitive?.contentOrNull ?: return@runCatching
+                            _parsedEvents.tryEmit(
+                                RealtimeWsParsedEvent(
+                                    type = type,
+                                    conversationId = obj["conversationId"]?.jsonPrimitive?.contentOrNull,
+                                    userId = obj["userId"]?.jsonPrimitive?.contentOrNull,
+                                    isTyping = obj["isTyping"]?.jsonPrimitive?.booleanOrNull == true
+                                )
+                            )
+                        }
+                    }
 
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    _isConnected.value = false
-                    heartbeatJob?.cancel()
-                    scope.launch {
-                        delay(3000)
-                        if (sessionStore.getAccessToken() != null && !_isConnected.value) {
-                            connect(lastBaseUrl)
+                    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                        synchronized(lock) {
+                            isConnecting = false
+                            if (this@RealtimeWebSocketClient.webSocket === webSocket) {
+                                this@RealtimeWebSocketClient.webSocket = null
+                            }
+                        }
+                        _isConnected.value = false
+                        heartbeatJob?.cancel()
+                    }
+
+                    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                        synchronized(lock) {
+                            isConnecting = false
+                            if (this@RealtimeWebSocketClient.webSocket === webSocket) {
+                                this@RealtimeWebSocketClient.webSocket = null
+                            }
+                        }
+                        _isConnected.value = false
+                        heartbeatJob?.cancel()
+                        scope.launch {
+                            delay(3000)
+                            if (sessionStore.getAccessToken() != null && !_isConnected.value) {
+                                connect(lastBaseUrl)
+                            }
                         }
                     }
                 }
-            }
-        )
+            )
+        }
     }
 
     private fun startHeartbeat() {
@@ -141,12 +161,16 @@ class RealtimeWebSocketClient @Inject constructor(
         return sendJson(payload.toString())
     }
 
-    fun sendJson(payload: String): Boolean = webSocket?.send(payload) ?: false
+    fun sendJson(payload: String): Boolean =
+        runCatching { webSocket?.send(payload) ?: false }.getOrDefault(false)
 
     fun disconnect() {
         heartbeatJob?.cancel()
-        webSocket?.close(1000, "Client closed")
-        webSocket = null
+        synchronized(lock) {
+            isConnecting = false
+            runCatching { webSocket?.close(1000, "Client closed") }
+            webSocket = null
+        }
         _isConnected.value = false
     }
 }

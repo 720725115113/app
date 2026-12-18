@@ -167,8 +167,9 @@ fun CallsScreen(
     LaunchedEffect(Unit) { viewModel.loadCalls() }
 
     val filtered = remember(history, contacts, searchQuery) {
-        if (searchQuery.isBlank()) history
-        else history.filter {
+        val unique = history.distinctBy { it.callId }
+        if (searchQuery.isBlank()) unique
+        else unique.filter {
             viewModel.resolvePeerName(it).contains(searchQuery, ignoreCase = true)
         }
     }

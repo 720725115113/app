@@ -115,10 +115,12 @@ import com.superapp.core.network.UserProfileDto
 import com.superapp.core.network.extractApiErrorMessage
 import com.superapp.core.security.EncryptedSessionStore
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import java.util.UUID
 import javax.inject.Inject
 
 data class InAppMediaViewerState(
@@ -167,6 +169,8 @@ class ChatViewModel @Inject constructor(
 
     private var activeChatId: String? = null
     private var activeSearchFilter: String? = null
+    private var typingClearJob: Job? = null
+    private var lastTypingSentAtMs: Long = 0L
 
     init {
         realtimeClient.connect()
@@ -185,9 +189,12 @@ class ChatViewModel @Inject constructor(
                         if (who != null && who != currentUserId) {
                             val name = _contacts.value[who]?.displayName ?: "Typing"
                             _typingLabel.value = if (evt.isTyping) "$name is typing..." else null
+                            typingClearJob?.cancel()
                             if (evt.isTyping) {
-                                delay(3000)
-                                _typingLabel.value = null
+                                typingClearJob = viewModelScope.launch {
+                                    delay(3000)
+                                    _typingLabel.value = null
+                                }
                             }
                         }
                     }
@@ -273,9 +280,16 @@ class ChatViewModel @Inject constructor(
         activeSearchFilter = query?.ifBlank { null }
         viewModelScope.launch {
             runCatching { api.listMessages(chatId, activeSearchFilter) }.onSuccess { res ->
-                val sorted = (res.data?.messages ?: emptyList()).sortedBy { it.sequence }
-                val pending = _messages.value.filter { it.status == "SENDING" }
-                _messages.value = sorted + pending
+                val sorted = (res.data?.messages ?: emptyList())
+                    .distinctBy { it.messageId }
+                    .sortedBy { it.sequence }
+                val serverIds = sorted.map { it.messageId }.toSet()
+                val pending = _messages.value.filter {
+                    it.status == "SENDING" && !serverIds.contains(it.messageId)
+                }
+                _messages.value = (sorted + pending)
+                    .distinctBy { it.messageId }
+                    .sortedBy { it.sequence }
                 sorted.filter { it.contentType == "IMAGE" && it.attachmentObjectId != null }
                     .forEach { msg ->
                         msg.attachmentObjectId?.let { ensureMediaUrl(it) }
@@ -306,13 +320,17 @@ class ChatViewModel @Inject constructor(
     }
 
     fun notifyTyping(chatId: String, typing: Boolean) {
-        realtimeClient.sendTyping(chatId, typing)
+        val now = System.currentTimeMillis()
+        if (!typing || now - lastTypingSentAtMs >= 1200L) {
+            lastTypingSentAtMs = now
+            realtimeClient.sendTyping(chatId, typing)
+        }
     }
 
     fun sendText(chatId: String, text: String, replyToMessageId: String? = null) {
         val clean = text.trim()
         if (clean.isBlank()) return
-        val tempId = "local_${System.currentTimeMillis()}"
+        val tempId = "local_${UUID.randomUUID()}"
         val nextSeq = (_messages.value.maxOfOrNull { it.sequence } ?: 0) + 1
         val optimistic = ChatMessageDto(
             messageId = tempId,
@@ -325,7 +343,7 @@ class ChatViewModel @Inject constructor(
             status = "SENDING",
             createdAt = "Now"
         )
-        _messages.value = _messages.value + optimistic
+        _messages.value = (_messages.value + optimistic).distinctBy { it.messageId }
 
         viewModelScope.launch {
             runCatching {
@@ -339,8 +357,12 @@ class ChatViewModel @Inject constructor(
                 )
             }.onSuccess { res ->
                 val saved = res.data
-                _messages.value = _messages.value.filterNot { it.messageId == tempId } +
-                    listOfNotNull(saved)
+                val base = _messages.value.filterNot {
+                    it.messageId == tempId || (saved != null && it.messageId == saved.messageId)
+                }
+                _messages.value = (base + listOfNotNull(saved))
+                    .distinctBy { it.messageId }
+                    .sortedBy { it.sequence }
                 loadMessages(chatId)
             }.onFailure {
                 _messages.value = _messages.value.filterNot { it.messageId == tempId }
@@ -559,7 +581,7 @@ fun ChatListScreen(
     }
 
     val filteredChats = remember(chats, contacts, searchQuery, filterIndex) {
-        chats.filter { chat ->
+        chats.distinctBy { it.conversationId }.filter { chat ->
             val matchesFilter = when (filterIndex) {
                 1 -> chat.type == "GROUP"
                 2 -> chat.type == "DIRECT"
@@ -798,7 +820,7 @@ fun ChatListScreen(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     LazyColumn(modifier = Modifier.height(240.dp)) {
-                        items(searchResults, key = { it.userId }) { user ->
+                        items(searchResults.distinctBy { it.userId }, key = { it.userId }) { user ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -909,16 +931,17 @@ fun ChatDetailScreen(
         }
     }
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size - 1)
+    val displayMessages = remember(messages) { messages.distinctBy { it.messageId } }
+
+    LaunchedEffect(displayMessages.size) {
+        if (displayMessages.isNotEmpty()) {
+            runCatching { listState.animateScrollToItem((displayMessages.size - 1).coerceAtLeast(0)) }
         }
     }
-
     val chatTitle = activeChat?.let { viewModel.resolveChatTitle(it) } ?: "Chat"
     val pinnedId = activeChat?.pinnedMessageIds?.lastOrNull()
-    val pinnedMsg = messages.firstOrNull { it.messageId == pinnedId }
-    val messageById = remember(messages) { messages.associateBy { it.messageId } }
+    val pinnedMsg = displayMessages.firstOrNull { it.messageId == pinnedId }
+    val messageById = remember(displayMessages) { displayMessages.associateBy { it.messageId } }
 
     Scaffold(
         containerColor = WhatsAppColors.ChatWallpaper,
@@ -1117,7 +1140,7 @@ fun ChatDetailScreen(
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                items(messages, key = { it.messageId }) { msg ->
+                items(displayMessages, key = { it.messageId }) { msg ->
                     val isMine = msg.senderId == viewModel.currentUserId
                     val isDeleted = msg.deletedForAllAt != null
                     val bubbleBg = if (isMine) WhatsAppColors.OutgoingBubble else WhatsAppColors.IncomingBubble
@@ -1624,7 +1647,7 @@ fun ChatDetailScreen(
             title = { Text("Forward to Chat", color = Color.Black, fontWeight = FontWeight.Bold) },
             text = {
                 LazyColumn(modifier = Modifier.height(220.dp)) {
-                    items(chats, key = { it.conversationId }) { target ->
+                    items(chats.distinctBy { it.conversationId }, key = { it.conversationId }) { target ->
                         TextButton(
                             onClick = {
                                 viewModel.forwardMessage(target.conversationId, src)

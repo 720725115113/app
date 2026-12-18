@@ -311,8 +311,9 @@ fun StoriesScreen(
     }
 
     val filtered = remember(stories, searchQuery) {
-        if (searchQuery.isBlank()) stories
-        else stories.filter {
+        val unique = stories.distinctBy { it.storyId }
+        if (searchQuery.isBlank()) unique
+        else unique.filter {
             viewModel.resolveAuthorName(it.authorId).contains(searchQuery, ignoreCase = true) ||
                 (it.caption ?: "").contains(searchQuery, ignoreCase = true)
         }
