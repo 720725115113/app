@@ -1,17 +1,28 @@
 import { z } from "zod";
 
+const blankToUndefined = (val: unknown) =>
+  val === null || val === undefined || (typeof val === "string" && val.trim() === "")
+    ? undefined
+    : val;
+
+const nullToUndefined = <T extends z.ZodTypeAny>(schema: T) =>
+  z.preprocess((v) => (v === null ? undefined : v), schema.optional());
+
 export const registerSchema = z
   .object({
     displayName: z.string().trim().min(2).max(64),
-    email: z.string().trim().email().max(254).optional(),
-    phone: z
-      .string()
-      .trim()
-      .regex(/^\+?[1-9]\d{6,14}$/, "Phone must be in E.164 format")
-      .optional(),
+    email: z.preprocess(blankToUndefined, z.string().trim().email().max(254).optional()),
+    phone: z.preprocess(
+      blankToUndefined,
+      z
+        .string()
+        .trim()
+        .regex(/^\+?[1-9]\d{6,14}$/, "Phone must be in E.164 format")
+        .optional()
+    ),
     password: z.string().min(8).max(128),
     deviceId: z.string().trim().min(4).max(128),
-    deviceName: z.string().trim().max(128).optional()
+    deviceName: nullToUndefined(z.string().trim().max(128))
   })
   .refine((v) => Boolean(v.email || v.phone), {
     message: "Either email or phone is required"
@@ -21,7 +32,7 @@ export const loginEmailSchema = z.object({
   email: z.string().trim().email().max(254),
   password: z.string().min(1).max(128),
   deviceId: z.string().trim().min(4).max(128),
-  deviceName: z.string().trim().max(128).optional()
+  deviceName: nullToUndefined(z.string().trim().max(128))
 });
 
 export const loginPhoneSchema = z.object({
@@ -31,7 +42,7 @@ export const loginPhoneSchema = z.object({
     .regex(/^\+?[1-9]\d{6,14}$/, "Phone must be in E.164 format"),
   password: z.string().min(1).max(128),
   deviceId: z.string().trim().min(4).max(128),
-  deviceName: z.string().trim().max(128).optional()
+  deviceName: nullToUndefined(z.string().trim().max(128))
 });
 
 export const refreshSchema = z.object({
@@ -61,39 +72,39 @@ export const uploadInitSchema = z.object({
     .regex(/^[a-fA-F0-9]{64}$/, "checksumSha256 must be 64-char hex"),
   category: z.enum(["json", "video", "music", "image", "document", "backup"]),
   folderId: z.string().trim().min(1).max(128).nullable().optional(),
-  idempotencyKey: z.string().trim().min(8).max(128).optional(),
-  multipart: z.boolean().optional()
+  idempotencyKey: nullToUndefined(z.string().trim().min(8).max(128)),
+  multipart: nullToUndefined(z.boolean())
 });
 
 export const uploadCompleteSchema = z.object({
   objectId: z.string().trim().min(4).max(128),
   reservationId: z.string().trim().min(4).max(128),
   multipartUploadId: z.string().trim().min(1).max(256).nullable().optional(),
-  parts: z
-    .array(
+  parts: nullToUndefined(
+    z.array(
       z.object({
         partNumber: z.number().int().positive().max(10000),
         etag: z.string().trim().min(1).max(256)
       })
     )
-    .optional()
+  )
 });
 
 export const createChatSchema = z.object({
   type: z.enum(["DIRECT", "GROUP"]),
   participantIds: z.array(z.string().trim().min(4).max(128)).min(1).max(250),
-  title: z.string().trim().min(1).max(100).optional(),
-  description: z.string().trim().max(500).optional()
+  title: nullToUndefined(z.string().trim().min(1).max(100)),
+  description: nullToUndefined(z.string().trim().max(500))
 });
 
 export const sendMessageSchema = z.object({
   contentType: z.enum(["TEXT", "IMAGE", "AUDIO", "VIDEO", "DOCUMENT", "SYSTEM"]),
-  text: z.string().max(10000).optional(),
-  attachmentObjectId: z.string().trim().min(4).max(128).optional(),
-  replyToMessageId: z.string().trim().min(4).max(128).optional(),
-  forwardedFromMessageId: z.string().trim().min(4).max(128).optional(),
-  encryptedPayload: z.string().max(32000).optional(),
-  clientMessageId: z.string().trim().min(4).max(128).optional()
+  text: nullToUndefined(z.string().max(10000)),
+  attachmentObjectId: nullToUndefined(z.string().trim().min(4).max(128)),
+  replyToMessageId: nullToUndefined(z.string().trim().min(4).max(128)),
+  forwardedFromMessageId: nullToUndefined(z.string().trim().min(4).max(128)),
+  encryptedPayload: nullToUndefined(z.string().max(32000)),
+  clientMessageId: nullToUndefined(z.string().trim().min(4).max(128))
 });
 
 export const editMessageSchema = z.object({
@@ -103,8 +114,8 @@ export const editMessageSchema = z.object({
 export const createPostSchema = z.object({
   visibility: z.enum(["PUBLIC", "FOLLOWERS", "PRIVATE"]),
   caption: z.string().max(4000),
-  mediaIds: z.array(z.string().trim().min(4).max(128)).max(10).optional(),
-  tags: z.array(z.string().trim().min(1).max(40)).max(20).optional()
+  mediaIds: nullToUndefined(z.array(z.string().trim().min(4).max(128)).max(10)),
+  tags: nullToUndefined(z.array(z.string().trim().min(1).max(40)).max(20))
 });
 
 export const createCommentSchema = z.object({
@@ -115,15 +126,15 @@ export const createCommentSchema = z.object({
 export const createStorySchema = z.object({
   mediaObjectId: z.string().trim().min(4).max(128),
   mediaKind: z.enum(["IMAGE", "VIDEO"]),
-  caption: z.string().max(500).optional(),
-  visibility: z.enum(["PUBLIC", "FOLLOWERS"]).optional()
+  caption: nullToUndefined(z.string().max(500)),
+  visibility: nullToUndefined(z.enum(["PUBLIC", "FOLLOWERS"]))
 });
 
 export const createReportSchema = z.object({
   targetType: z.enum(["USER", "POST", "COMMENT", "MESSAGE", "STORY", "MEDIA"]),
   targetId: z.string().trim().min(4).max(128),
   reason: z.string().trim().min(3).max(120),
-  details: z.string().max(2000).optional()
+  details: nullToUndefined(z.string().max(2000))
 });
 
 export const startCallSchema = z.object({
@@ -140,21 +151,22 @@ export const registerDeviceSchema = z.object({
 });
 
 export const updateProfileSchema = z.object({
-  displayName: z.string().trim().min(2).max(64).optional(),
-  username: z
-    .string()
-    .trim()
-    .regex(/^[a-zA-Z0-9_]{3,32}$/)
-    .optional(),
-  bio: z.string().max(500).optional(),
+  displayName: nullToUndefined(z.string().trim().min(2).max(64)),
+  username: nullToUndefined(
+    z
+      .string()
+      .trim()
+      .regex(/^[a-zA-Z0-9_]{3,32}$/)
+  ),
+  bio: nullToUndefined(z.string().max(500)),
   avatarObjectId: z.string().trim().min(4).max(128).nullable().optional(),
-  privacy: z
-    .object({
-      profileVisibility: z.enum(["PUBLIC", "FOLLOWERS", "PRIVATE"]).optional(),
-      allowMessageFrom: z.enum(["EVERYONE", "FOLLOWERS", "NOBODY"]).optional(),
-      showOnlineStatus: z.boolean().optional(),
-      showReadReceipts: z.boolean().optional(),
-      allowStoryReplies: z.boolean().optional()
+  privacy: nullToUndefined(
+    z.object({
+      profileVisibility: nullToUndefined(z.enum(["PUBLIC", "FOLLOWERS", "PRIVATE"])),
+      allowMessageFrom: nullToUndefined(z.enum(["EVERYONE", "FOLLOWERS", "NOBODY"])),
+      showOnlineStatus: nullToUndefined(z.boolean()),
+      showReadReceipts: nullToUndefined(z.boolean()),
+      allowStoryReplies: nullToUndefined(z.boolean())
     })
-    .optional()
+  )
 });

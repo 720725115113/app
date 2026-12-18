@@ -118,8 +118,11 @@ export async function handleUpdateMe(ctx: RequestContext): Promise<Response> {
         body.avatarObjectId !== undefined ? body.avatarObjectId : cur.avatarObjectId,
       privacy: body.privacy
         ? {
-            ...cur.privacy,
-            ...body.privacy
+            profileVisibility: body.privacy.profileVisibility ?? cur.privacy.profileVisibility,
+            allowMessageFrom: body.privacy.allowMessageFrom ?? cur.privacy.allowMessageFrom,
+            showOnlineStatus: body.privacy.showOnlineStatus ?? cur.privacy.showOnlineStatus,
+            showReadReceipts: body.privacy.showReadReceipts ?? cur.privacy.showReadReceipts,
+            allowStoryReplies: body.privacy.allowStoryReplies ?? cur.privacy.allowStoryReplies
           }
         : cur.privacy
     })

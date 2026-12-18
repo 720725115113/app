@@ -299,7 +299,7 @@ export async function handleCreateGroup(ctx: RequestContext): Promise<Response> 
     ctx.request,
     z.object({
       title: z.string().trim().min(1).max(100),
-      description: z.string().trim().max(500).optional(),
+      description: z.string().trim().max(500).nullish().transform((v) => v ?? undefined),
       participantIds: z.array(z.string().min(4)).default([])
     })
   );

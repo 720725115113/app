@@ -77,10 +77,11 @@ describe("Super App API Integration Workflows", () => {
     const userAId = regA.json.data.user.userId as string;
     expect(regA.json.data.recoveryCodes).toHaveLength(8);
 
-    // 2. Register user B
+    // 2. Register user B (explicit phone: null as sent by serialized Android DTOs)
     const regB = await reqJson(app, env, "POST", "/v1/auth/register", {
       displayName: "Bob",
       email: "bob@example.com",
+      phone: null,
       password: "Password123!",
       deviceId: "dev_bob_1"
     });
